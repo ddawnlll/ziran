@@ -1,0 +1,66 @@
+// WHY: Registers bundled OFL fonts (EB Garamond & JetBrains Mono) and exposes Dynamic-Type-aware helpers.
+// WHAT: Font registration for both bundled Ziran.app and unbundled `swift run`, plus serif/mono Font styles.
+// WHERE: Look/Typography.swift — called once at app startup and used by every text view.
+// INVARIANTS: Uses `.font(.custom(..., size:, relativeTo:))` so Dynamic Type scales cleanly; falls back to Georgia / Menlo if fonts are absent.
+
+import AppKit
+import CoreText
+import SwiftUI
+
+/// Registers and exposes EB Garamond (prose) and JetBrains Mono (machine text).
+public enum ZiranFont {
+    private static var didRegister = false
+
+    /// Registers bundled `.ttf` fonts via CoreText when running unbundled (`swift run` / `swift test`).
+    public static func registerBundledFonts() {
+        guard !didRegister else { return }
+        didRegister = true
+        guard let fontsDir = AssetLocator.fontsDirectory() else { return }
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: fontsDir,
+            includingPropertiesForKeys: nil
+        ) else { return }
+        for url in files where url.pathExtension.lowercased() == "ttf" {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
+    }
+
+    /// Returns whether EB Garamond is registered in the current process.
+    public static var hasGaramond: Bool {
+        registerBundledFonts()
+        return NSFont(name: "EBGaramond-Regular", size: 16) != nil
+    }
+
+    /// Returns whether JetBrains Mono is registered in the current process.
+    public static var hasJetBrainsMono: Bool {
+        registerBundledFonts()
+        return NSFont(name: "JetBrainsMono-Regular", size: 12) != nil
+    }
+
+    /// Prose serif font scaled relative to a SwiftUI text style.
+    public static func serif(_ size: CGFloat, weight: Font.Weight = .regular, italic: Bool = false, relativeTo style: Font.TextStyle = .body) -> Font {
+        registerBundledFonts()
+        let name: String
+        if hasGaramond {
+            name = italic ? "EBGaramond-Italic" : "EBGaramond-Regular"
+        } else {
+            name = italic ? "Georgia-Italic" : "Georgia"
+        }
+        var font = Font.custom(name, size: size, relativeTo: style)
+        if !italic && weight != .regular {
+            font = font.weight(weight)
+        }
+        return font
+    }
+
+    /// Machine monospace font for tool names, paths, commands, timestamps, and model IDs.
+    public static func mono(_ size: CGFloat, weight: Font.Weight = .regular, relativeTo style: Font.TextStyle = .caption) -> Font {
+        registerBundledFonts()
+        let name = hasJetBrainsMono ? "JetBrainsMono-Regular" : "Menlo"
+        var font = Font.custom(name, size: size, relativeTo: style)
+        if weight != .regular {
+            font = font.weight(weight)
+        }
+        return font
+    }
+}

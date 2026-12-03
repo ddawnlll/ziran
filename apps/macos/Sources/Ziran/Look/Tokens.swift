@@ -1,0 +1,95 @@
+// WHY: Centralizes every colour, spacing, radius, and motion token from design/ziran-macos.
+// WHAT: Dynamic day/night NSColor-backed SwiftUI Colors and cubic-bezier(.22, 1, .36, 1) animations.
+// WHERE: Look/Tokens.swift — imported by every View and AppKit bridge.
+// INVARIANTS: Zero red or orange anywhere; errors use ink + indigo seal accent; reduced motion collapses animations to short fades.
+
+import AppKit
+import SwiftUI
+
+/// Dynamic colour tokens matching design/ziran-macos/README.md for Day and Night.
+public enum ZiranColor {
+    public static let paper = dynamic(light: 0xE5EBE0, dark: 0x0E1613)
+    public static let paper2 = dynamic(light: 0xD6E0D3, dark: 0x17221D)
+    public static let side = dynamic(light: 0xE0E7DC, dark: 0x111A16)
+    public static let panel = dynamic(light: 0xEEF2EA, dark: 0x18241E)
+
+    public static let ink = dynamic(light: 0x16231D, dark: 0xDCE8DE)
+    public static let ink2 = dynamic(light: 0x2D3C34, dark: 0xBCCFC1)
+    public static let ink3 = dynamic(light: 0x56685D, dark: 0x86998C)
+    public static let line = dynamic(light: 0xBCCBBE, dark: 0x24342C)
+
+    public static let seal = dynamic(light: 0x2E4374, dark: 0x93A6D9)
+    public static let onSeal = dynamic(light: 0xF1F4EC, dark: 0x10140F)
+    public static let blue = dynamic(light: 0x34677A, dark: 0x7FAFBD)
+    public static let green = dynamic(light: 0x2F6B4E, dark: 0x6FA88A)
+
+    public static let selection = dynamicAlpha(light: 0x16231D, lightAlpha: 0.075, dark: 0xDCE8DE, darkAlpha: 0.08)
+    public static let hover = dynamicAlpha(light: 0x16231D, lightAlpha: 0.045, dark: 0xDCE8DE, darkAlpha: 0.045)
+    public static let shadow = dynamicAlpha(light: 0x16231D, lightAlpha: 0.16, dark: 0x000000, darkAlpha: 0.50)
+
+    /// Creates a dynamic SwiftUI Color backed by NSColor so macOS appearance switches automatically.
+    private static func dynamic(light: UInt32, dark: UInt32) -> Color {
+        dynamicAlpha(light: light, lightAlpha: 1.0, dark: dark, darkAlpha: 1.0)
+    }
+
+    /// Creates a dynamic SwiftUI Color with explicit alpha per appearance.
+    private static func dynamicAlpha(light: UInt32, lightAlpha: CGFloat, dark: UInt32, darkAlpha: CGFloat) -> Color {
+        let ns = NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return isDark ? nsColor(hex: dark, alpha: darkAlpha) : nsColor(hex: light, alpha: lightAlpha)
+        }
+        return Color(nsColor: ns)
+    }
+
+    /// Converts a 24-bit RGB hex integer into an sRGB NSColor.
+    private static func nsColor(hex: UInt32, alpha: CGFloat) -> NSColor {
+        let r = CGFloat((hex >> 16) & 0xFF) / 255.0
+        let g = CGFloat((hex >> 8) & 0xFF) / 255.0
+        let b = CGFloat(hex & 0xFF) / 255.0
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+    }
+}
+
+/// Calm motion curves and durations matching cubic-bezier(.22, 1, .36, 1) from the boards.
+public enum ZiranMotion {
+    public static func ease(_ duration: Double = 0.45, reducedMotion: Bool = false) -> Animation {
+        if reducedMotion {
+            return .easeOut(duration: 0.14)
+        }
+        return .timingCurve(0.22, 1.0, 0.36, 1.0, duration: duration)
+    }
+
+    public static let threadSwitchDuration: Double = 0.45
+    public static let threadStagger: Double = 0.06
+    public static let sceneCrossFadeDuration: Double = 0.90
+    public static let columnFoldDuration: Double = 0.45
+    public static let popoverDuration: Double = 0.20
+    public static let foldDuration: Double = 0.75
+    public static let planStepDuration: Double = 0.70
+    public static let toggleDuration: Double = 0.45
+}
+
+/// Appearance override persisted in settings; nil follows the Mac.
+public enum AppearancePreference: String, CaseIterable, Codable, Identifiable, Sendable {
+    case system
+    case light
+    case dark
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .system: return "Follow the Mac"
+        case .light: return "Day"
+        case .dark: return "Night"
+        }
+    }
+
+    public var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
