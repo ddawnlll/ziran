@@ -144,7 +144,7 @@ public struct MenuBarView: View {
                             .padding(.vertical, 5)
                             .background(ZiranColor.seal, in: RoundedRectangle(cornerRadius: 6))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(WuPressButtonStyle())
 
                     Button {
                         Task {
@@ -159,7 +159,7 @@ public struct MenuBarView: View {
                             .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 6))
                             .overlay(RoundedRectangle(cornerRadius: 6).stroke(ZiranColor.line, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(WuPressButtonStyle())
                 }
                 .padding(.leading, 30)
             }
@@ -190,14 +190,15 @@ public struct MenuBarView: View {
                 ThreadStatusMark(state: state)
             }
             .padding(.horizontal, 6)
-            .padding(.vertical, 4)
+            .padding(.vertical, 5)
+            .wuHoverSurface(cornerRadius: 7)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WuPressButtonStyle())
     }
 
     private var footerActions: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 2) {
             footerButton(title: "Open Ziran", shortcut: "⌘O") {
                 NSApp.activate(ignoringOtherApps: true)
                 openWindow(id: "main")
@@ -228,9 +229,10 @@ public struct MenuBarView: View {
                     .overlay(RoundedRectangle(cornerRadius: 4).stroke(ZiranColor.line, lineWidth: 1))
             }
             .padding(.horizontal, 6)
-            .padding(.vertical, 4)
+            .padding(.vertical, 5)
+            .wuHoverSurface(cornerRadius: 6)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WuPressButtonStyle())
     }
 }

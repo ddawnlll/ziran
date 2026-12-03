@@ -57,9 +57,11 @@ public struct PlanView: View {
                     stepsTable
                 }
             }
+            .frame(maxWidth: 760, alignment: .leading)
             .padding(.horizontal, 36)
             .padding(.top, 16)
             .padding(.bottom, 32)
+            .frame(maxWidth: .infinity)
         }
     }
 

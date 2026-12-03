@@ -43,16 +43,24 @@ struct ZiranApp: App {
     }
 }
 
-/// Global keyboard shortcuts matching Mac-Native.dc.html (`⌘K`, `⇧⌘M`, `⌘N`, `⌘.`, `⌘1…⌘5`).
+/// Global keyboard shortcuts matching Mac-Native.dc.html (`⌘O`, `⌘K`, `⇧⌘M`, `⌘N`, `⌘.`, `⌘1…⌘5`).
 private struct ZiranCommands: Commands {
     @Bindable var appState: AppState
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Thread") {
+                openWindow(id: "main")
                 appState.showNewThreadSheet = true
             }
             .keyboardShortcut("n", modifiers: [.command])
+
+            Button("Open Ziran") {
+                NSApp.activate(ignoringOtherApps: true)
+                openWindow(id: "main")
+            }
+            .keyboardShortcut("o", modifiers: [.command])
         }
 
         CommandMenu("Thread") {

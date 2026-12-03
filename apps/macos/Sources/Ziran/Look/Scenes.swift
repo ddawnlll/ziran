@@ -334,6 +334,7 @@ private final class WindowObserverNSView: NSView {
             return
         }
         win.isMovableByWindowBackground = true
+        win.backgroundColor = NSColor(ZiranColor.paper)
         if observedWindow !== win {
             detachObservers()
             observedWindow = win

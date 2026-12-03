@@ -102,9 +102,11 @@ public struct SwarmView: View {
                     }
                 }
             }
+            .frame(maxWidth: 760, alignment: .leading)
             .padding(.horizontal, 36)
             .padding(.top, 16)
             .padding(.bottom, 32)
+            .frame(maxWidth: .infinity)
             .animation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion), value: record.swarmMessages.count)
         }
     }

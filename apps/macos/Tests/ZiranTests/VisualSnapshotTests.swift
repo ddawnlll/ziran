@@ -121,6 +121,33 @@ final class VisualSnapshotTests: XCTestCase {
         try capture(SidebarView(appState: appState, renamingSession: .constant(nil)), size: CGSize(width: 260, height: 740), appearance: .aqua, to: outDir.appendingPathComponent("sidebar-day.png"))
         try capture(InspectorView(appState: appState, sessionID: s1.id), size: CGSize(width: 260, height: 740), appearance: .aqua, to: outDir.appendingPathComponent("inspector-day.png"))
 
+        // 5b. Edge-case screenshot: long title, very long message, unconfirmed send, error notice
+        let edgeSID = "jcode:edge-long"
+        let edgeSess = SessionSummary(
+            id: edgeSID,
+            backendID: "jcode",
+            title: "Investigate extraordinarily long session title truncation across narrow and wide macOS windows without clipping",
+            status: "error",
+            workingDir: "~/src/very/deeply/nested/workspace/directory/jcode-mobile-app/apps/macos",
+            updatedAtMs: nowMs,
+            agentLabel: "crane"
+        )
+        var edgeRec = ThreadRecord(session: edgeSess)
+        edgeRec.isAuthoritative = true
+        edgeRec.lastError = "Adapter returned backend unavailable while reconciling journal."
+        edgeRec.itemsByIndex[0] = HistoryItem(
+            index: 0,
+            role: "user",
+            content: String(repeating: "Verify that very long prose messages wrap comfortably within the 760pt reading column and never clip or push the send stamp off screen. ", count: 4),
+            preview: nil, byteLen: 500, stub: false, toolCallID: nil, toolName: nil, timestampMs: nowMs
+        )
+        edgeRec.totalMessageCount = 1
+        edgeRec.pendingSends = [
+            PendingMessage(id: "op-edge", sessionID: edgeSID, text: "Check pending send unconfirmed banner", state: .deliveryUnconfirmed("connection dropped before confirmation"))
+        ]
+        appState.threads[edgeSID] = edgeRec
+        try capture(ThreadView(appState: appState, sessionID: edgeSID).background(ZiranColor.paper), size: CGSize(width: 820, height: 640), appearance: .aqua, to: outDir.appendingPathComponent("edge-cases.png"))
+
         // 6. Eight focused <=10s motion clips covering every design movement.
         try recordClip(name: "clip-window-open", size: CGSize(width: 900, height: 520), appearance: .aqua, outDir: outDir) {
             StartView(appState: appState)
@@ -162,18 +189,26 @@ final class VisualSnapshotTests: XCTestCase {
         }
 
         // Session switch clip: sidebar painting cross-fade + thread wash cross-fade
+        struct SwitchHarness: View {
+            @Bindable var appState: AppState
+            let fallbackID: String
+            var body: some View {
+                let sid = appState.selectedSessionID ?? fallbackID
+                HStack(spacing: 0) {
+                    SidebarView(appState: appState, renamingSession: .constant(nil)).frame(width: 260)
+                    ZStack(alignment: .top) {
+                        ZiranColor.paper
+                        ThreadWashHeader(scene: appState.settings.scene(for: sid, serverID: appState.settings.activeServerID))
+                        ThreadView(appState: appState, sessionID: sid)
+                    }
+                }
+            }
+        }
         appState.settings.setScene(.peaks, for: s1.id, serverID: appState.settings.activeServerID)
         appState.settings.setScene(.riders, for: s2.id, serverID: appState.settings.activeServerID)
         appState.selectedSessionID = s1.id
         try recordClip(name: "clip-session-switch", size: CGSize(width: 960, height: 640), appearance: .aqua, outDir: outDir) {
-            HStack(spacing: 0) {
-                SidebarView(appState: appState, renamingSession: .constant(nil)).frame(width: 260)
-                ZStack(alignment: .top) {
-                    ZiranColor.paper
-                    ThreadWashHeader(scene: appState.settings.scene(for: appState.selectedSessionID ?? s1.id, serverID: appState.settings.activeServerID))
-                    ThreadView(appState: appState, sessionID: appState.selectedSessionID ?? s1.id)
-                }
-            }
+            SwitchHarness(appState: appState, fallbackID: s1.id)
         } steps: { capture in
             for _ in 0..<5 { try capture(0.06) }
             appState.selectedSessionID = s2.id
@@ -183,17 +218,24 @@ final class VisualSnapshotTests: XCTestCase {
         }
 
         // Panels & sheets clip: Go-To palette (⌘K) open & close
+        struct PaletteHarness: View {
+            @Bindable var appState: AppState
+            let sid: String
+            var body: some View {
+                ZStack {
+                    ZiranColor.paper
+                    ThreadView(appState: appState, sessionID: sid)
+                    if appState.showGoToPalette {
+                        GoToPaletteView(appState: appState)
+                            .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                    }
+                }
+                .animation(ZiranMotion.ease(ZiranMotion.popoverDuration), value: appState.showGoToPalette)
+            }
+        }
         appState.showGoToPalette = false
         try recordClip(name: "clip-panels-sheets", size: CGSize(width: 960, height: 640), appearance: .aqua, outDir: outDir) {
-            ZStack {
-                ZiranColor.paper
-                ThreadView(appState: appState, sessionID: s1.id)
-                if appState.showGoToPalette {
-                    GoToPaletteView(appState: appState)
-                        .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
-                }
-            }
-            .animation(ZiranMotion.ease(ZiranMotion.popoverDuration), value: appState.showGoToPalette)
+            PaletteHarness(appState: appState, sid: s1.id)
         } steps: { capture in
             for _ in 0..<4 { try capture(0.06) }
             appState.showGoToPalette = true
@@ -215,7 +257,9 @@ final class VisualSnapshotTests: XCTestCase {
             for _ in 0..<6 { try capture(0.06) }
         }
 
-        // Connection status clip: connected -> reconnecting (calm pulse) -> error -> connected
+        // Connection status clip: connected -> reconnecting (calm pulse + inline reconnect banner) -> connected
+        let srv = ServerEndpoint(id: "srv-vis", name: "studio-mac", host: "127.0.0.1", httpPort: 7644, quicPort: 7645, isLocal: true)
+        appState.settings.upsertServer(srv)
         try recordClip(name: "clip-connection-status", size: CGSize(width: 260, height: 480), appearance: .aqua, outDir: outDir) {
             SidebarView(appState: appState, renamingSession: .constant(nil))
         } steps: { capture in
@@ -228,15 +272,23 @@ final class VisualSnapshotTests: XCTestCase {
         }
 
         // Plan & Swarm clip: step progression + Swarm view
-        try recordClip(name: "clip-plan-swarm", size: CGSize(width: 820, height: 600), appearance: .aqua, outDir: outDir) {
-            ZStack {
-                ZiranColor.paper
-                if appState.threadSubView == .plan {
-                    PlanView(appState: appState, sessionID: s1.id)
-                } else {
-                    SwarmView(appState: appState, sessionID: s1.id)
+        struct PlanSwarmHarness: View {
+            @Bindable var appState: AppState
+            let sid: String
+            var body: some View {
+                ZStack {
+                    ZiranColor.paper
+                    if appState.threadSubView == .plan {
+                        PlanView(appState: appState, sessionID: sid)
+                    } else {
+                        SwarmView(appState: appState, sessionID: sid)
+                    }
                 }
+                .animation(ZiranMotion.ease(ZiranMotion.controlDuration), value: appState.threadSubView)
             }
+        }
+        try recordClip(name: "clip-plan-swarm", size: CGSize(width: 820, height: 600), appearance: .aqua, outDir: outDir) {
+            PlanSwarmHarness(appState: appState, sid: s1.id)
         } steps: { capture in
             appState.threadSubView = .plan
             for _ in 0..<6 { try capture(0.07) }

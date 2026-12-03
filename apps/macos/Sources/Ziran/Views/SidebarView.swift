@@ -123,10 +123,10 @@ public struct SidebarView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(isSelected ? ZiranColor.selection : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .wuHoverSurface(selected: isSelected, cornerRadius: 8)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WuPressButtonStyle())
     }
 
     /// Sort order and archived visibility controls.
@@ -145,11 +145,16 @@ public struct SidebarView: View {
                     }
                 }
             } label: {
-                Text("sort: \(appState.settings.sessionSort.label.lowercased())")
+                Text("sort: \(appState.settings.sessionSort.label.lowercased()) ▾")
                     .font(ZiranFont.mono(10))
                     .foregroundStyle(ZiranColor.ink3)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .wuHoverSurface(cornerRadius: 4)
             }
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
 
             Spacer()
 
@@ -159,8 +164,11 @@ public struct SidebarView: View {
                 Text(appState.settings.showArchived ? "hiding archived: off" : "archived")
                     .font(ZiranFont.mono(10))
                     .foregroundStyle(appState.settings.showArchived ? ZiranColor.seal : ZiranColor.ink3)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .wuHoverSurface(selected: appState.settings.showArchived, cornerRadius: 4)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(WuPressButtonStyle())
         }
     }
 
@@ -242,10 +250,11 @@ public struct SidebarView: View {
             .padding(.vertical, 6)
             .frame(minHeight: 48)
             .opacity(visual == .resting ? 0.65 : 1.0)
-            .background(isSelected ? ZiranColor.selection : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .wuHoverSurface(selected: isSelected, cornerRadius: 8)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WuPressButtonStyle())
+        .help(session.title ?? session.id)
         .contextMenu {
             Button("Rename…") {
                 renamingSession = session
@@ -317,9 +326,10 @@ public struct SidebarView: View {
                 .foregroundStyle(ZiranColor.ink2)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
+                .wuHoverSurface(cornerRadius: 7)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(WuPressButtonStyle())
 
             Button {
                 openSettings()
@@ -328,9 +338,10 @@ public struct SidebarView: View {
                     .font(.system(size: 14, weight: .light))
                     .foregroundStyle(ZiranColor.ink2)
                     .frame(width: 32, height: 32)
+                    .wuHoverSurface(cornerRadius: 7)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(WuPressButtonStyle())
             .help("Settings (⌘,)")
         }
         .padding(.horizontal, 10)

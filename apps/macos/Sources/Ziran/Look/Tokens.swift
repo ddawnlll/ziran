@@ -107,3 +107,51 @@ public enum AppearancePreference: String, CaseIterable, Codable, Identifiable, S
         }
     }
 }
+
+/// Calm non-bouncing press style for Ziran controls (98% scale + slight ink settle, 150ms).
+public struct WuPressButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1.0)
+            .opacity(configuration.isPressed ? 0.86 : 1.0)
+            .animation(ZiranMotion.ease(ZiranMotion.hoverDuration, reducedMotion: reduceMotion), value: configuration.isPressed)
+    }
+}
+
+/// Shared pointer-hover and selection background modifier matching Mac-Main's `.srow`/`.tb` tokens.
+public struct WuHoverBackgroundModifier: ViewModifier {
+    let isSelected: Bool
+    let cornerRadius: CGFloat
+    @State private var isHovering: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .fill(isSelected ? ZiranColor.selection : (isHovering ? ZiranColor.hover : Color.clear))
+            )
+            .animation(ZiranMotion.ease(ZiranMotion.hoverDuration, reducedMotion: reduceMotion), value: isHovering)
+            .animation(ZiranMotion.ease(ZiranMotion.hoverDuration, reducedMotion: reduceMotion), value: isSelected)
+            .onHover { isHovering = $0 }
+    }
+}
+
+public extension View {
+    /// Applies consistent Wu Wei hover and selected surface tinting.
+    func wuHoverSurface(selected: Bool = false, cornerRadius: CGFloat = 8) -> some View {
+        modifier(WuHoverBackgroundModifier(isSelected: selected, cornerRadius: cornerRadius))
+    }
+
+    /// Draws a calm indigo focus ring when a control or field is keyboard-focused.
+    func wuFocusRing(_ focused: Bool, cornerRadius: CGFloat = 7) -> some View {
+        overlay(
+            RoundedRectangle(cornerRadius: cornerRadius)
+                .stroke(focused ? ZiranColor.seal.opacity(0.65) : Color.clear, lineWidth: 1.5)
+        )
+    }
+}

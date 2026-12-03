@@ -11,8 +11,10 @@ public struct ThreadView: View {
     public let sessionID: String
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var composerFocused: Bool
     @State private var sendPulse: Bool = false
     @State private var showReasoning: Bool = false
+    @State private var isNearBottom: Bool = true
     @State private var viewportRequestTask: Task<Void, Never>?
 
     public init(appState: AppState, sessionID: String) {
@@ -39,83 +41,155 @@ public struct ThreadView: View {
         )
     }
 
+    private var isThreadEmpty: Bool {
+        record.orderedIndices.isEmpty
+            && record.liveTools.isEmpty
+            && record.liveAssistantText.isEmpty
+            && record.liveReasoningText.isEmpty
+            && record.pendingSends.isEmpty
+            && record.pendingPermissions.isEmpty
+            && record.activeTurnID == nil
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             threadHeader
+                .frame(maxWidth: 760, alignment: .leading)
                 .padding(.horizontal, 36)
                 .padding(.top, 14)
                 .padding(.bottom, 10)
+                .frame(maxWidth: .infinity)
 
             if let banner = record.readingBanner {
                 readingPositionBanner(banner)
+                    .frame(maxWidth: 760, alignment: .leading)
                     .padding(.horizontal, 36)
                     .padding(.bottom, 10)
+                    .frame(maxWidth: .infinity)
             }
 
             if !record.isAuthoritative || record.hasGap {
                 savedStateNotice
+                    .frame(maxWidth: 760, alignment: .leading)
                     .padding(.horizontal, 36)
                     .padding(.bottom, 8)
+                    .frame(maxWidth: .infinity)
             }
 
             if let err = record.lastError, !err.isEmpty {
                 errorNotice(err)
+                    .frame(maxWidth: 760, alignment: .leading)
                     .padding(.horizontal, 36)
                     .padding(.bottom, 8)
+                    .frame(maxWidth: .infinity)
             }
 
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(record.orderedIndices, id: \.self) { idx in
-                            messageRow(at: idx)
-                                .id(idx)
+                ZStack(alignment: .bottom) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            if isThreadEmpty {
+                                emptyThreadPlaceholder
+                            }
+
+                            ForEach(record.orderedIndices, id: \.self) { idx in
+                                messageRow(at: idx)
+                                    .id(idx)
+                            }
+
+                            liveTurnSection
+
+                            ForEach(record.pendingSends) { pending in
+                                PendingSendRow(
+                                    pending: pending,
+                                    onRetry: {
+                                        Task { await appState.retryUnconfirmedSend(sessionID: sessionID, opID: pending.id) }
+                                    },
+                                    onEdit: {
+                                        appState.editUnconfirmedSend(sessionID: sessionID, opID: pending.id)
+                                    }
+                                )
+                            }
+
+                            ForEach(record.pendingPermissions) { perm in
+                                PermissionPromptCard(
+                                    prompt: perm,
+                                    allowShortcuts: !composerFocused,
+                                    onAllowOnce: {
+                                        Task { await appState.respondPermission(sessionID: sessionID, requestID: perm.requestID, allow: true) }
+                                    },
+                                    onAllowSession: {
+                                        Task { await appState.respondPermission(sessionID: sessionID, requestID: perm.requestID, allow: true, alwaysInSession: true) }
+                                    },
+                                    onDeny: {
+                                        Task { await appState.respondPermission(sessionID: sessionID, requestID: perm.requestID, allow: false) }
+                                    }
+                                )
+                            }
+
+                            Color.clear
+                                .frame(height: 8)
+                                .id("bottom")
+                                .onAppear { isNearBottom = true }
+                                .onDisappear { isNearBottom = false }
                         }
-
-                        liveTurnSection
-
-                        ForEach(record.pendingSends) { pending in
-                            PendingSendRow(
-                                pending: pending,
-                                onRetry: {
-                                    Task { await appState.retryUnconfirmedSend(sessionID: sessionID, opID: pending.id) }
-                                },
-                                onEdit: {
-                                    appState.editUnconfirmedSend(sessionID: sessionID, opID: pending.id)
-                                }
-                            )
-                        }
-
-                        ForEach(record.pendingPermissions) { perm in
-                            PermissionPromptCard(
-                                prompt: perm,
-                                onAllow: {
-                                    Task { await appState.respondPermission(sessionID: sessionID, requestID: perm.requestID, allow: true) }
-                                },
-                                onDeny: {
-                                    Task { await appState.respondPermission(sessionID: sessionID, requestID: perm.requestID, allow: false) }
-                                }
-                            )
-                        }
-
-                        Color.clear.frame(height: 8).id("bottom")
+                        .frame(maxWidth: 760, alignment: .leading)
+                        .padding(.horizontal, 36)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(.horizontal, 36)
-                    .padding(.vertical, 10)
+
+                    if !isNearBottom && record.activeTurnID != nil {
+                        Button {
+                            withAnimation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion)) {
+                                proxy.scrollTo("bottom", anchor: .bottom)
+                            }
+                        } label: {
+                            Text("jump to latest ↓")
+                                .font(ZiranFont.mono(10.5))
+                                .foregroundStyle(ZiranColor.ink)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                                .background(ZiranColor.panel, in: Capsule())
+                                .overlay(Capsule().stroke(ZiranColor.line, lineWidth: 1))
+                        }
+                        .buttonStyle(WuPressButtonStyle())
+                        .padding(.bottom, 10)
+                        .transition(.opacity)
+                    }
                 }
                 .onChange(of: appState.pendingScrollTarget?.index) { _, targetIdx in
                     guard let target = appState.pendingScrollTarget, target.sessionID == sessionID else { return }
-                    withAnimation(ZiranMotion.ease(0.45, reducedMotion: reduceMotion)) {
+                    withAnimation(ZiranMotion.ease(ZiranMotion.columnFoldDuration, reducedMotion: reduceMotion)) {
                         proxy.scrollTo(targetIdx ?? target.index, anchor: .center)
                     }
                     appState.pendingScrollTarget = nil
                 }
+                .onChange(of: record.liveAssistantText.count) { _, _ in
+                    if isNearBottom {
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                }
+                .onChange(of: record.liveTools.count) { _, _ in
+                    if isNearBottom {
+                        withAnimation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion)) {
+                            proxy.scrollTo("bottom", anchor: .bottom)
+                        }
+                    }
+                }
+                .onChange(of: record.pendingSends.count) { _, _ in
+                    withAnimation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion)) {
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                }
             }
 
             composerArea
+                .frame(maxWidth: 760, alignment: .leading)
                 .padding(.horizontal, 36)
                 .padding(.top, 8)
                 .padding(.bottom, 14)
+                .frame(maxWidth: .infinity)
         }
         .background(SwipeThreadBridge { offset in
             Task { await appState.selectRelativeThread(offset: offset) }
@@ -129,12 +203,15 @@ public struct ThreadView: View {
     // MARK: - Header & Banners
 
     private var threadHeader: some View {
-        HStack(alignment: .center, spacing: 14) {
+        let titleText = record.session.title ?? sessionID
+        return HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(record.session.title ?? sessionID)
+                Text(titleText)
                     .font(ZiranFont.serif(28, weight: .medium, relativeTo: .largeTitle))
                     .foregroundStyle(ZiranColor.ink)
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(titleText)
 
                 HStack(spacing: 6) {
                     Text(agentKind.rawValue)
@@ -145,10 +222,24 @@ public struct ThreadView: View {
                 }
                 .font(ZiranFont.mono(11.5))
                 .foregroundStyle(ZiranColor.ink3)
+                .lineLimit(1)
             }
             Spacer()
             SealView(kind: agentKind, size: 32)
         }
+    }
+
+    /// Calm centered prompt shown for a fresh thread with no messages yet.
+    private var emptyThreadPlaceholder: some View {
+        VStack(spacing: 10) {
+            SealView(kind: agentKind, size: 30)
+            Text("\(agentKind.rawValue) is free. Say what needs doing.")
+                .font(ZiranFont.serif(16, italic: true))
+                .foregroundStyle(ZiranColor.ink3)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 48)
+        .padding(.bottom, 24)
     }
 
     private var headerStatus: String {
@@ -270,12 +361,14 @@ public struct ThreadView: View {
         switch item.role {
         case "user":
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("\(item.index + 1)>")
+                Text("\(item.index + 1)›")
                     .font(ZiranFont.mono(12))
-                    .foregroundStyle(ZiranColor.ink3)
+                    .foregroundStyle(ZiranColor.seal)
                 Text(content)
                     .font(ZiranFont.serif(17))
                     .foregroundStyle(ZiranColor.ink)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
             .padding(.top, 4)
@@ -383,12 +476,16 @@ public struct ThreadView: View {
             HStack(alignment: .bottom, spacing: 10) {
                 TextField("write to \(agentKind.rawValue)…", text: draftBinding, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(ZiranFont.serif(16.5))
+                    .font(ZiranFont.serif(17))
                     .foregroundStyle(ZiranColor.ink)
+                    .focused($composerFocused)
                     .lineLimit(1...6)
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 8)
                     .overlay(alignment: .bottom) {
-                        Rectangle().fill(ZiranColor.ink3.opacity(0.55)).frame(height: 1)
+                        Rectangle()
+                            .fill(composerFocused ? ZiranColor.seal : ZiranColor.ink3.opacity(0.45))
+                            .frame(height: composerFocused ? 1.5 : 1)
+                            .animation(ZiranMotion.ease(ZiranMotion.hoverDuration, reducedMotion: reduceMotion), value: composerFocused)
                     }
                     .onSubmit {
                         triggerSend()
@@ -398,20 +495,22 @@ public struct ThreadView: View {
                     Button {
                         Task { await appState.stopTurn(sessionID: sessionID) }
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 6) {
                             Text("stop")
-                                .font(ZiranFont.serif(14))
+                                .font(ZiranFont.serif(14.5))
                             Text("⌘.")
                                 .font(ZiranFont.mono(10))
-                                .padding(.horizontal, 4)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
                                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(ZiranColor.line, lineWidth: 1))
                         }
                         .foregroundStyle(ZiranColor.ink2)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
-                        .background(ZiranColor.paper2.opacity(0.7), in: RoundedRectangle(cornerRadius: 7))
+                        .background(ZiranColor.paper2.opacity(0.75), in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(WuPressButtonStyle())
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                 }
 
@@ -423,10 +522,12 @@ public struct ThreadView: View {
                     .font(ZiranFont.mono(10.5))
                     .foregroundStyle(ZiranColor.ink3)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                 Spacer()
                 Text(composerHint)
                     .font(ZiranFont.mono(10.5))
                     .foregroundStyle(ZiranColor.ink3)
+                    .lineLimit(1)
             }
         }
     }
@@ -556,6 +657,8 @@ private struct ToolCallRowView: View {
                         .font(ZiranFont.serif(15.5, italic: !entry.isDone))
                         .foregroundStyle(ZiranColor.ink2)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(entry.summary)
 
                     Spacer()
 
@@ -565,11 +668,12 @@ private struct ToolCallRowView: View {
                             .foregroundStyle(ZiranColor.blue)
                             .contentTransition(.numericText())
                     } else if !entry.meta.isEmpty {
-                        Text(entry.meta)
-                            .font(ZiranFont.mono(11))
-                            .foregroundStyle(entry.meta.contains("+") ? ZiranColor.green : ZiranColor.ink3)
+                        toolMetaView(entry.meta)
                     }
                 }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 3)
+                .wuHoverSurface(cornerRadius: 6)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -641,6 +745,26 @@ private struct ToolCallRowView: View {
             }
         }
     }
+
+    /// Renders `+N -M` tool stats with green additions and indigo-seal deletions, falling back to muted ink3.
+    @ViewBuilder
+    private func toolMetaView(_ meta: String) -> some View {
+        let parts = meta.split(separator: " ")
+        if parts.contains(where: { $0.hasPrefix("+") || $0.hasPrefix("-") }) {
+            HStack(spacing: 5) {
+                ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                    let str = String(part)
+                    Text(str)
+                        .foregroundStyle(str.hasPrefix("+") ? ZiranColor.green : (str.hasPrefix("-") ? ZiranColor.seal : ZiranColor.ink3))
+                }
+            }
+            .font(ZiranFont.mono(11))
+        } else {
+            Text(meta)
+                .font(ZiranFont.mono(11))
+                .foregroundStyle(ZiranColor.ink3)
+        }
+    }
 }
 
 private struct DiffCardView: View {
@@ -652,6 +776,9 @@ private struct DiffCardView: View {
                 Text(diff.path)
                     .font(ZiranFont.mono(11.5))
                     .foregroundStyle(ZiranColor.ink3)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .help(diff.path)
                 Spacer()
                 HStack(spacing: 5) {
                     if diff.additions > 0 {
@@ -669,26 +796,28 @@ private struct DiffCardView: View {
                 Rectangle().fill(ZiranColor.line).frame(height: 1)
             }
 
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(diff.lines) { line in
-                    HStack(spacing: 10) {
-                        Text(line.lineNumber.map(String.init) ?? "")
-                            .font(ZiranFont.mono(10.5))
-                            .foregroundStyle(ZiranColor.ink3.opacity(0.8))
-                            .frame(width: 28, alignment: .trailing)
+            ScrollView(.horizontal, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(diff.lines) { line in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(line.lineNumber.map(String.init) ?? "")
+                                .font(ZiranFont.mono(10.5))
+                                .foregroundStyle(ZiranColor.ink3.opacity(0.8))
+                                .frame(width: 28, alignment: .trailing)
 
-                        Text(prefix(for: line.kind) + line.text)
-                            .font(ZiranFont.mono(11.5))
-                            .foregroundStyle(color(for: line.kind))
-                            .strikethrough(line.kind == .deletion, color: ZiranColor.seal)
-                            .textSelection(.enabled)
-                        Spacer(minLength: 0)
+                            Text(prefix(for: line.kind) + line.text)
+                                .font(ZiranFont.mono(11.5))
+                                .foregroundStyle(color(for: line.kind))
+                                .strikethrough(line.kind == .deletion, color: ZiranColor.seal)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .textSelection(.enabled)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 2)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 2)
                 }
+                .padding(.vertical, 4)
             }
-            .padding(.vertical, 4)
         }
         .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
@@ -754,7 +883,9 @@ private struct PendingSendRow: View {
 
 private struct PermissionPromptCard: View {
     let prompt: PermissionPrompt
-    let onAllow: () -> Void
+    let allowShortcuts: Bool
+    let onAllowOnce: () -> Void
+    let onAllowSession: () -> Void
     let onDeny: () -> Void
 
     var body: some View {
@@ -769,38 +900,70 @@ private struct PermissionPromptCard: View {
             Text(prompt.description)
                 .font(ZiranFont.mono(12))
                 .foregroundStyle(ZiranColor.ink2)
+                .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
 
-            HStack(spacing: 10) {
-                Button(action: onAllow) {
-                    Text("Allow ↩")
-                        .font(ZiranFont.serif(14.5, weight: .medium))
-                        .foregroundStyle(ZiranColor.onSeal)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 6)
-                        .background(ZiranColor.seal, in: RoundedRectangle(cornerRadius: 6))
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.defaultAction)
-                .disabled(prompt.isSubmitting)
-
-                Button(action: onDeny) {
-                    Text("Deny esc")
-                        .font(ZiranFont.serif(14.5))
+            HStack(spacing: 8) {
+                allowOnceButton
+                Button(action: onAllowSession) {
+                    Text("Always in thread")
+                        .font(ZiranFont.serif(14))
                         .foregroundStyle(ZiranColor.ink2)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(ZiranColor.paper, in: RoundedRectangle(cornerRadius: 6))
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(ZiranColor.line, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
+                .buttonStyle(WuPressButtonStyle())
                 .disabled(prompt.isSubmitting)
+
+                Spacer()
+                denyButton
             }
         }
         .padding(14)
         .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(ZiranColor.seal.opacity(0.45), lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private var allowOnceButton: some View {
+        let btn = Button(action: onAllowOnce) {
+            Text(allowShortcuts ? "Allow once ↩" : "Allow once")
+                .font(ZiranFont.serif(14.5, weight: .medium))
+                .foregroundStyle(ZiranColor.onSeal)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(ZiranColor.seal, in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(WuPressButtonStyle())
+        .disabled(prompt.isSubmitting)
+
+        if allowShortcuts {
+            btn.keyboardShortcut(.defaultAction)
+        } else {
+            btn
+        }
+    }
+
+    @ViewBuilder
+    private var denyButton: some View {
+        let btn = Button(action: onDeny) {
+            Text(allowShortcuts ? "Deny esc" : "Deny")
+                .font(ZiranFont.serif(14.5))
+                .foregroundStyle(ZiranColor.ink3)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .wuHoverSurface(cornerRadius: 6)
+        }
+        .buttonStyle(WuPressButtonStyle())
+        .disabled(prompt.isSubmitting)
+
+        if allowShortcuts {
+            btn.keyboardShortcut(.cancelAction)
+        } else {
+            btn
+        }
     }
 }
 
@@ -873,47 +1036,66 @@ private struct WuMarkdownView: View {
                             .font(ZiranFont.serif(16.5))
                             .foregroundStyle(ZiranColor.ink)
                             .lineSpacing(5)
+                            .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     } else {
                         Text(block)
                             .font(ZiranFont.serif(16.5))
                             .foregroundStyle(ZiranColor.ink)
                             .lineSpacing(5)
+                            .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     }
 
                 case .code(_, let lang, let code):
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack {
-                            Text(lang.isEmpty ? "code" : lang)
-                                .font(ZiranFont.mono(10.5))
-                                .foregroundStyle(ZiranColor.ink3)
-                            Spacer()
-                            Button("copy") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(code, forType: .string)
-                            }
-                            .buttonStyle(.plain)
-                            .font(ZiranFont.mono(10.5))
-                            .foregroundStyle(ZiranColor.seal)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .overlay(alignment: .bottom) { Rectangle().fill(ZiranColor.line).frame(height: 1) }
-
-                        ScrollView(.horizontal) {
-                            Text(code)
-                                .font(ZiranFont.mono(12))
-                                .foregroundStyle(ZiranColor.ink)
-                                .textSelection(.enabled)
-                                .padding(12)
-                        }
-                    }
-                    .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
+                    CodeBlockCard(lang: lang, code: code)
                 }
             }
         }
+    }
+}
+
+/// Code block card with horizontal scrolling and brief "copied" feedback.
+private struct CodeBlockCard: View {
+    let lang: String
+    let code: String
+    @State private var copied: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(lang.isEmpty ? "code" : lang)
+                    .font(ZiranFont.mono(10.5))
+                    .foregroundStyle(ZiranColor.ink3)
+                Spacer()
+                Button(copied ? "copied" : "copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(1400))
+                        copied = false
+                    }
+                }
+                .buttonStyle(WuPressButtonStyle())
+                .font(ZiranFont.mono(10.5))
+                .foregroundStyle(copied ? ZiranColor.green : ZiranColor.seal)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .overlay(alignment: .bottom) { Rectangle().fill(ZiranColor.line).frame(height: 1) }
+
+            ScrollView(.horizontal) {
+                Text(code)
+                    .font(ZiranFont.mono(12))
+                    .foregroundStyle(ZiranColor.ink)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .textSelection(.enabled)
+                    .padding(12)
+            }
+        }
+        .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
     }
 }
 

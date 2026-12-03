@@ -18,6 +18,9 @@ public struct StartView: View {
     @State private var isWorking: Bool = false
     @State private var errorMessage: String?
     @State private var didAppear: Bool = false
+    @FocusState private var focusedField: StartField?
+
+    private enum StartField { case server, code, link }
 
     public init(appState: AppState) {
         self.appState = appState
@@ -101,11 +104,11 @@ public struct StartView: View {
             }
 
             VStack(alignment: .leading, spacing: 14) {
-                labeledField(label: "server", placeholder: "http://studio-vps:7644", text: $serverInput)
-                labeledField(label: "code", placeholder: "ziran-pair", text: $codeInput)
+                labeledField(label: "server", placeholder: "http://studio-vps:7644", text: $serverInput, field: .server)
+                labeledField(label: "code", placeholder: "ziran-pair", text: $codeInput, field: .code)
 
                 if showLinkField {
-                    labeledField(label: "pairing link", placeholder: "ziran://pair?server=…&code=…", text: $linkInput)
+                    labeledField(label: "pairing link", placeholder: "ziran://pair?server=…&code=…", text: $linkInput, field: .link)
                 }
             }
 
@@ -146,7 +149,7 @@ public struct StartView: View {
                         .padding(.vertical, 8)
                         .background(ZiranColor.seal, in: RoundedRectangle(cornerRadius: 7))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(WuPressButtonStyle())
                 .disabled(isWorking)
                 .keyboardShortcut(.defaultAction)
             }
@@ -184,7 +187,7 @@ public struct StartView: View {
                     .background(ZiranColor.panel, in: RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(ZiranColor.line, lineWidth: 1))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(WuPressButtonStyle())
             .disabled(isWorking)
         }
         .padding(14)
@@ -192,18 +195,23 @@ public struct StartView: View {
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(ZiranColor.line, lineWidth: 1))
     }
 
-    private func labeledField(label: String, placeholder: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func labeledField(label: String, placeholder: String, text: Binding<String>, field: StartField) -> some View {
+        let isFocused = focusedField == field
+        return VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(ZiranFont.serif(12.5, italic: true))
-                .foregroundStyle(ZiranColor.ink3)
+                .foregroundStyle(isFocused ? ZiranColor.seal : ZiranColor.ink3)
             TextField(placeholder, text: text)
                 .textFieldStyle(.plain)
                 .font(ZiranFont.mono(13))
                 .foregroundStyle(ZiranColor.ink)
+                .focused($focusedField, equals: field)
                 .padding(.vertical, 6)
                 .overlay(alignment: .bottom) {
-                    Rectangle().fill(ZiranColor.line).frame(height: 1)
+                    Rectangle()
+                        .fill(isFocused ? ZiranColor.seal : ZiranColor.line)
+                        .frame(height: isFocused ? 1.5 : 1)
+                        .animation(ZiranMotion.ease(ZiranMotion.hoverDuration, reducedMotion: reduceMotion), value: isFocused)
                 }
         }
     }

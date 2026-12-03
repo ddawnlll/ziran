@@ -37,17 +37,36 @@ public enum ZiranFont {
         return NSFont(name: "JetBrainsMono-Regular", size: 12) != nil
     }
 
-    /// Prose serif font scaled relative to a SwiftUI text style.
+    /// Returns whether EB Garamond Medium is registered in the current process.
+    public static var hasGaramondMedium: Bool {
+        registerBundledFonts()
+        return NSFont(name: "EBGaramond-Medium", size: 16) != nil
+    }
+
+    /// Returns whether JetBrains Mono Medium is registered in the current process.
+    public static var hasJetBrainsMonoMedium: Bool {
+        registerBundledFonts()
+        return NSFont(name: "JetBrainsMono-Medium", size: 12) != nil
+    }
+
+    /// Prose serif font scaled relative to a SwiftUI text style, selecting bundled Medium/Italic faces directly.
     public static func serif(_ size: CGFloat, weight: Font.Weight = .regular, italic: Bool = false, relativeTo style: Font.TextStyle = .body) -> Font {
         registerBundledFonts()
+        let wantsMedium = !italic && (weight == .medium || weight == .semibold || weight == .bold)
         let name: String
         if hasGaramond {
-            name = italic ? "EBGaramond-Italic" : "EBGaramond-Regular"
+            if italic {
+                name = "EBGaramond-Italic"
+            } else if wantsMedium && hasGaramondMedium {
+                name = "EBGaramond-Medium"
+            } else {
+                name = "EBGaramond-Regular"
+            }
         } else {
             name = italic ? "Georgia-Italic" : "Georgia"
         }
         var font = Font.custom(name, size: size, relativeTo: style)
-        if !italic && weight != .regular {
+        if !italic && weight != .regular && name != "EBGaramond-Medium" {
             font = font.weight(weight)
         }
         return font
@@ -56,9 +75,15 @@ public enum ZiranFont {
     /// Machine monospace font for tool names, paths, commands, timestamps, and model IDs.
     public static func mono(_ size: CGFloat, weight: Font.Weight = .regular, relativeTo style: Font.TextStyle = .caption) -> Font {
         registerBundledFonts()
-        let name = hasJetBrainsMono ? "JetBrainsMono-Regular" : "Menlo"
+        let wantsMedium = (weight == .medium || weight == .semibold || weight == .bold)
+        let name: String
+        if hasJetBrainsMono {
+            name = (wantsMedium && hasJetBrainsMonoMedium) ? "JetBrainsMono-Medium" : "JetBrainsMono-Regular"
+        } else {
+            name = "Menlo"
+        }
         var font = Font.custom(name, size: size, relativeTo: style)
-        if weight != .regular {
+        if weight != .regular && name != "JetBrainsMono-Medium" {
             font = font.weight(weight)
         }
         return font

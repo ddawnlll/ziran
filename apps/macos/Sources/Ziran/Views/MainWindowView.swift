@@ -12,7 +12,6 @@ public struct MainWindowView: View {
     @State private var renamingSession: SessionSummary?
     @State private var localPairError: String?
     @State private var isPairingLocal: Bool = false
-    @State private var didAppear: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(appState: AppState) {
@@ -62,14 +61,8 @@ public struct MainWindowView: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
             }
         }
-        .opacity(didAppear ? 1 : 0)
-        .offset(y: didAppear || reduceMotion ? 0 : 4)
+        .background(ZiranColor.paper.ignoresSafeArea())
         .animation(ZiranMotion.ease(ZiranMotion.popoverDuration, reducedMotion: reduceMotion), value: appState.showGoToPalette)
-        .onAppear {
-            withAnimation(ZiranMotion.ease(ZiranMotion.threadSwitchDuration, reducedMotion: reduceMotion)) {
-                didAppear = true
-            }
-        }
         .frame(minWidth: 900, minHeight: 620)
         .preferredColorScheme(appState.settings.appearance.colorScheme)
         .modifier(WindowDragBehaviorModifier())

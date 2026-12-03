@@ -56,13 +56,23 @@ public struct InspectorView: View {
                     }
                 }
 
-                if !plan.isEmpty {
-                    ForEach(plan.prefix(6)) { step in
-                        stepTimelineRow(label: step.owner, text: step.title, isDone: step.status == .done, isActive: step.status == .active)
-                    }
-                } else {
-                    ForEach(tools.suffix(6)) { tool in
-                        stepTimelineRow(label: tool.name, text: tool.summary, isDone: tool.isDone, isActive: !tool.isDone)
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(ZiranColor.ink3.opacity(0.35))
+                        .frame(width: 1)
+                        .padding(.leading, 4)
+                        .padding(.vertical, 10)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !plan.isEmpty {
+                            ForEach(plan.prefix(6)) { step in
+                                stepTimelineRow(label: step.owner, text: step.title, isDone: step.status == .done, isActive: step.status == .active)
+                            }
+                        } else {
+                            ForEach(tools.suffix(6)) { tool in
+                                stepTimelineRow(label: tool.name, text: tool.summary, isDone: tool.isDone, isActive: !tool.isDone)
+                            }
+                        }
                     }
                 }
             }
@@ -72,7 +82,7 @@ public struct InspectorView: View {
     private func stepTimelineRow(label: String, text: String, isDone: Bool, isActive: Bool) -> some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(isDone ? ZiranColor.seal : Color.clear)
+                .fill(isDone ? ZiranColor.seal : ZiranColor.side)
                 .overlay(
                     Circle()
                         .stroke(isDone ? ZiranColor.seal : (isActive ? ZiranColor.blue : ZiranColor.ink3), lineWidth: 1.4)
@@ -89,20 +99,24 @@ public struct InspectorView: View {
                 .font(ZiranFont.serif(14))
                 .foregroundStyle(isDone || isActive ? ZiranColor.ink2 : ZiranColor.ink3)
                 .lineLimit(1)
+                .help(text)
         }
     }
 
     // MARK: - Files Touched
 
-    @ViewBuilder
     private var filesTouchedSection: some View {
         let files = record?.filesTouched ?? []
-        if !files.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("files touched")
-                    .font(ZiranFont.serif(13, italic: true))
-                    .foregroundStyle(ZiranColor.ink3)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("files touched")
+                .font(ZiranFont.serif(13, italic: true))
+                .foregroundStyle(ZiranColor.ink3)
 
+            if files.isEmpty {
+                Text("nothing written yet")
+                    .font(ZiranFont.serif(14, italic: true))
+                    .foregroundStyle(ZiranColor.ink3)
+            } else {
                 ForEach(files) { f in
                     HStack {
                         Text(f.path)
@@ -110,6 +124,7 @@ public struct InspectorView: View {
                             .foregroundStyle(ZiranColor.ink2)
                             .lineLimit(1)
                             .truncationMode(.head)
+                            .help(f.path)
                         Spacer()
                         HStack(spacing: 4) {
                             if f.additions > 0 {
@@ -164,30 +179,49 @@ public struct InspectorView: View {
     // MARK: - Brush
 
     private var brushSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let model = record?.selectedModel ?? appState.settings.defaultModel ?? "default"
+        let routes = appState.modelsByBackend[backendID] ?? []
+        let activeEfforts = routes.first(where: { $0.model == model })?.efforts ?? ["low", "medium", "high"]
+        let effort = record?.selectedEffort ?? appState.settings.defaultEffort ?? (activeEfforts.contains("medium") ? "medium" : activeEfforts.first ?? "medium")
+        let effortIdx = activeEfforts.firstIndex(of: effort) ?? max(0, activeEfforts.count / 2)
+
+        return VStack(alignment: .leading, spacing: 6) {
             Text("brush")
                 .font(ZiranFont.serif(13, italic: true))
                 .foregroundStyle(ZiranColor.ink3)
 
-            let model = record?.selectedModel ?? appState.settings.defaultModel ?? "default"
-            Text(model)
-                .font(ZiranFont.mono(12))
-                .foregroundStyle(ZiranColor.ink)
+            Button {
+                if caps.models { appState.showBrushPopover.toggle() }
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(model)
+                        .font(ZiranFont.mono(12))
+                        .foregroundStyle(ZiranColor.ink)
+                        .lineLimit(1)
 
-            if caps.reasoningEffort {
-                let effort = record?.selectedEffort ?? appState.settings.defaultEffort ?? "medium"
-                HStack(spacing: 5) {
-                    let level = effort == "high" ? 3 : (effort == "low" ? 1 : 2)
-                    ForEach(0..<3, id: \.self) { idx in
-                        Circle()
-                            .fill(idx < level ? ZiranColor.ink2 : ZiranColor.line)
-                            .frame(width: 7, height: 7)
+                    if caps.reasoningEffort {
+                        HStack(spacing: 5) {
+                            ForEach(Array(activeEfforts.enumerated()), id: \.offset) { idx, _ in
+                                let op = idx <= effortIdx ? (0.22 + Double(idx) / Double(max(1, activeEfforts.count - 1)) * 0.72) : 0.12
+                                Circle()
+                                    .fill(ZiranColor.ink.opacity(op))
+                                    .frame(width: 9, height: 9)
+                            }
+                            Text(effort)
+                                .font(ZiranFont.mono(10.5))
+                                .foregroundStyle(ZiranColor.ink3)
+                        }
                     }
-                    Text(effort)
-                        .font(ZiranFont.mono(10.5))
-                        .foregroundStyle(ZiranColor.ink3)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 6)
+                .wuHoverSurface(cornerRadius: 6)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(WuPressButtonStyle())
+            .disabled(!caps.models)
+            .help(caps.models ? "Change model or effort (⇧⌘M)" : "Model selection unavailable on \(backendID)")
         }
     }
 
@@ -217,16 +251,24 @@ public struct InspectorView: View {
                     .font(ZiranFont.serif(14.5))
                     .foregroundStyle(ZiranColor.ink)
                 Spacer()
-                Menu("change") {
+                Menu {
                     ForEach(SceneKind.allCases) { candidate in
                         Button(candidate.displayName) {
                             appState.settings.setScene(candidate, for: sessionID, serverID: appState.settings.activeServerID)
                         }
                     }
+                } label: {
+                    Text("change")
+                        .font(ZiranFont.serif(13.5, italic: true))
+                        .foregroundStyle(ZiranColor.seal)
+                        .underline(color: ZiranColor.line)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                        .wuHoverSurface(cornerRadius: 4)
                 }
                 .menuStyle(.borderlessButton)
-                .font(ZiranFont.serif(13, italic: true))
-                .foregroundStyle(ZiranColor.seal)
+                .menuIndicator(.hidden)
+                .fixedSize()
             }
         }
     }

@@ -9,6 +9,7 @@ import SwiftUI
 
 public struct GoToPaletteView: View {
     @Bindable var appState: AppState
+    @Environment(\.openSettings) private var openSettings
     @FocusState private var isFocused: Bool
     @State private var query: String = ""
     @State private var selectedIndex: Int = 0
@@ -17,13 +18,21 @@ public struct GoToPaletteView: View {
         self.appState = appState
     }
 
+    private enum PaletteCommand: String {
+        case newThread
+        case brush
+        case settings
+    }
+
     private enum PaletteEntry: Identifiable {
         case session(SessionSummary)
+        case command(PaletteCommand, title: String, icon: String, shortcut: String)
         case place(SidebarPlace, String)
 
         var id: String {
             switch self {
             case .session(let s): return "s-\(s.id)"
+            case .command(let c, _, _, _): return "c-\(c.rawValue)"
             case .place(let p, _): return "p-\(p.rawValue)"
             }
         }
@@ -35,6 +44,20 @@ public struct GoToPaletteView: View {
             q.isEmpty || (s.title ?? s.id).lowercased().contains(q) || s.resolvedBackendID.lowercased().contains(q)
         }.map { PaletteEntry.session($0) }
 
+        var commands: [PaletteEntry] = [
+            .command(.newThread, title: "New thread", icon: "square.and.pencil", shortcut: "⌘N"),
+            .command(.settings, title: "Settings", icon: "mountain.2", shortcut: "⌘,"),
+        ]
+        if let sid = appState.selectedSessionID, appState.capabilities(forSessionID: sid).models {
+            commands.insert(.command(.brush, title: "Change model or effort", icon: "paintbrush", shortcut: "⇧⌘M"), at: 1)
+        }
+        let filteredCommands = commands.filter { entry in
+            if case .command(_, let title, _, _) = entry {
+                return q.isEmpty || title.lowercased().contains(q)
+            }
+            return false
+        }
+
         let places: [PaletteEntry] = [
             .place(.swarm, "Swarm"),
             .place(.background, "Background"),
@@ -45,12 +68,12 @@ public struct GoToPaletteView: View {
             }
             return false
         }
-        return sessions + places
+        return sessions + filteredCommands + places
     }
 
     public var body: some View {
         ZStack {
-            Color.black.opacity(0.22)
+            ZiranColor.paper.opacity(0.55)
                 .ignoresSafeArea()
                 .onTapGesture { appState.showGoToPalette = false }
 
@@ -59,7 +82,7 @@ public struct GoToPaletteView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 13))
                         .foregroundStyle(ZiranColor.ink3)
-                    TextField("Go to thread or place…", text: $query)
+                    TextField("Go to a thread, or run a command", text: $query)
                         .textFieldStyle(.plain)
                         .font(ZiranFont.serif(17))
                         .foregroundStyle(ZiranColor.ink)
@@ -68,6 +91,7 @@ public struct GoToPaletteView: View {
                         .font(ZiranFont.mono(10.5))
                         .foregroundStyle(ZiranColor.ink3)
                         .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
                         .overlay(RoundedRectangle(cornerRadius: 4).stroke(ZiranColor.line, lineWidth: 1))
                 }
                 .padding(.horizontal, 16)
@@ -77,16 +101,42 @@ public struct GoToPaletteView: View {
 
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
-                            paletteRow(entry, isActive: idx == selectedIndex)
-                                .onTapGesture { activate(entry) }
+                        if entries.isEmpty {
+                            Text("Nothing by that name.")
+                                .font(ZiranFont.serif(15, italic: true))
+                                .foregroundStyle(ZiranColor.ink3)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 16)
+                        } else {
+                            ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
+                                paletteRow(entry, isActive: idx == selectedIndex)
+                                    .onHover { hovering in
+                                        if hovering && selectedIndex != idx {
+                                            selectedIndex = idx
+                                        }
+                                    }
+                                    .onTapGesture { activate(entry) }
+                            }
                         }
                     }
                     .padding(8)
                 }
                 .frame(maxHeight: 290)
+
+                Divider().overlay(ZiranColor.line)
+                HStack(spacing: 16) {
+                    Text("↑↓ move")
+                    Text("↩ open")
+                    Text("esc close")
+                    Spacer()
+                }
+                .font(ZiranFont.mono(10.5))
+                .foregroundStyle(ZiranColor.ink3)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
             }
-            .frame(width: 500)
+            .frame(width: 520)
             .background(ZiranColor.panel, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(ZiranColor.line, lineWidth: 1))
             .padding(.top, 70)
@@ -94,6 +144,9 @@ public struct GoToPaletteView: View {
         }
         .onAppear {
             isFocused = true
+            selectedIndex = 0
+        }
+        .onChange(of: query) { _, _ in
             selectedIndex = 0
         }
         .onKeyPress(.upArrow) {
@@ -129,10 +182,27 @@ public struct GoToPaletteView: View {
                 Text(s.resolvedBackendID)
                     .font(ZiranFont.mono(10.5))
                     .foregroundStyle(ZiranColor.ink3)
+            case .command(_, let title, let icon, let shortcut):
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .light))
+                    .foregroundStyle(ZiranColor.ink2)
+                    .frame(width: 20, height: 20)
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(ZiranColor.line, lineWidth: 1))
+                Text(title)
+                    .font(ZiranFont.serif(15.5))
+                    .foregroundStyle(ZiranColor.ink)
+                Spacer()
+                Text(shortcut)
+                    .font(ZiranFont.mono(10.5))
+                    .foregroundStyle(ZiranColor.ink3)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(ZiranColor.line, lineWidth: 1))
             case .place(_, let title):
                 Image(systemName: "arrow.turn.down.right")
                     .font(.system(size: 12))
                     .foregroundStyle(ZiranColor.ink3)
+                    .frame(width: 20)
                 Text(title)
                     .font(ZiranFont.serif(15.5))
                     .foregroundStyle(ZiranColor.ink)
@@ -150,6 +220,12 @@ public struct GoToPaletteView: View {
         switch entry {
         case .session(let s):
             Task { await appState.openSession(s.id) }
+        case .command(let cmd, _, _, _):
+            switch cmd {
+            case .newThread: appState.showNewThreadSheet = true
+            case .brush: appState.showBrushPopover = true
+            case .settings: openSettings()
+            }
         case .place(let p, _):
             appState.selectedPlace = p
         }
@@ -226,10 +302,12 @@ public struct BrushPopoverView: View {
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 6)
-                                .background(isSelected ? ZiranColor.selection : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                                .wuHoverSurface(selected: isSelected, cornerRadius: 6)
+                                .opacity(route.available ? 1.0 : 0.45)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(WuPressButtonStyle())
+                            .disabled(!route.available)
                         }
                     }
                 }
@@ -237,27 +315,47 @@ public struct BrushPopoverView: View {
             }
 
             if caps.reasoningEffort {
+                let currentModel = appState.threads[sessionID]?.selectedModel ?? routes.first?.model
+                let advertisedEfforts = routes.first(where: { $0.model == currentModel })?.efforts
+                let efforts = (advertisedEfforts?.isEmpty == false ? advertisedEfforts! : ["low", "medium", "high"])
+                let currentEffort = appState.threads[sessionID]?.selectedEffort ?? appState.settings.defaultEffort ?? (efforts.contains("medium") ? "medium" : efforts.first ?? "medium")
+
                 Divider().overlay(ZiranColor.line)
-                HStack {
-                    Text("effort")
-                        .font(ZiranFont.serif(13.5, italic: true))
-                        .foregroundStyle(ZiranColor.ink3)
-                    Spacer()
-                    ForEach(["low", "medium", "high"], id: \.self) { level in
-                        let currentEffort = appState.threads[sessionID]?.selectedEffort ?? appState.settings.defaultEffort ?? "medium"
-                        Button(level) {
-                            let model = appState.threads[sessionID]?.selectedModel ?? routes.first?.model ?? ""
-                            let provider = appState.threads[sessionID]?.selectedProvider ?? routes.first?.provider ?? ""
-                            Task {
-                                await appState.setModel(sessionID: sessionID, model: model, provider: provider, effort: level)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("effort")
+                            .font(ZiranFont.serif(13.5, italic: true))
+                            .foregroundStyle(ZiranColor.ink3)
+                        Spacer()
+                        Text(currentEffort)
+                            .font(ZiranFont.mono(10.5))
+                            .foregroundStyle(ZiranColor.ink2)
+                    }
+                    HStack(spacing: 6) {
+                        ForEach(Array(efforts.enumerated()), id: \.element) { idx, level in
+                            let isOn = currentEffort == level
+                            let inkOp = 0.16 + Double(idx) / Double(max(1, efforts.count - 1)) * 0.80
+                            Button {
+                                let model = appState.threads[sessionID]?.selectedModel ?? routes.first?.model ?? ""
+                                let provider = appState.threads[sessionID]?.selectedProvider ?? routes.first?.provider ?? ""
+                                Task {
+                                    await appState.setModel(sessionID: sessionID, model: model, provider: provider, effort: level)
+                                }
+                            } label: {
+                                ZStack {
+                                    Circle()
+                                        .stroke(isOn ? ZiranColor.seal : Color.clear, lineWidth: 1.6)
+                                        .frame(width: 28, height: 28)
+                                    Circle()
+                                        .fill(ZiranColor.ink.opacity(inkOp))
+                                        .frame(width: 19, height: 19)
+                                }
+                                .frame(maxWidth: .infinity)
                             }
+                            .buttonStyle(WuPressButtonStyle())
+                            .help(level)
+                            .accessibilityLabel("Effort \(level)")
                         }
-                        .buttonStyle(.plain)
-                        .font(ZiranFont.mono(11))
-                        .foregroundStyle(currentEffort == level ? ZiranColor.onSeal : ZiranColor.ink2)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(currentEffort == level ? ZiranColor.seal : ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 5))
                     }
                 }
             }
@@ -273,10 +371,13 @@ public struct BrushPopoverView: View {
 public struct NewThreadSheet: View {
     @Bindable var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var focusedField: Field?
 
     @State private var selectedBackend: String
     @State private var title: String = ""
     @State private var workingDir: String = ""
+
+    private enum Field { case title, workingDir }
 
     public init(appState: AppState) {
         self.appState = appState
@@ -293,18 +394,27 @@ public struct NewThreadSheet: View {
                 Text("backend")
                     .font(ZiranFont.serif(13, italic: true))
                     .foregroundStyle(ZiranColor.ink3)
-                Picker("Backend", selection: $selectedBackend) {
-                    if appState.backends.isEmpty {
-                        Text("jcode").tag("jcode")
-                        Text("pu").tag("pu")
-                    } else {
-                        ForEach(appState.backends) { b in
-                            Text("\(b.name) (\(b.id))").tag(b.id)
+                HStack(spacing: 3) {
+                    let list = appState.backends.isEmpty
+                        ? [("jcode", "jcode"), ("pu", "pu")]
+                        : appState.backends.map { ($0.id, $0.name) }
+                    ForEach(list, id: \.0) { id, name in
+                        let isOn = selectedBackend == id
+                        Button {
+                            selectedBackend = id
+                        } label: {
+                            Text(name)
+                                .font(ZiranFont.mono(12))
+                                .foregroundStyle(isOn ? ZiranColor.ink : ZiranColor.ink3)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(isOn ? ZiranColor.panel : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                         }
+                        .buttonStyle(WuPressButtonStyle())
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                .padding(3)
+                .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 8))
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -312,7 +422,15 @@ public struct NewThreadSheet: View {
                     .font(ZiranFont.serif(13, italic: true))
                     .foregroundStyle(ZiranColor.ink3)
                 TextField("e.g. Adapter v5 reconnect", text: $title)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(ZiranFont.serif(16))
+                    .foregroundStyle(ZiranColor.ink)
+                    .focused($focusedField, equals: .title)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(ZiranColor.paper2.opacity(0.65), in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
+                    .wuFocusRing(focusedField == .title)
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -320,15 +438,28 @@ public struct NewThreadSheet: View {
                     .font(ZiranFont.serif(13, italic: true))
                     .foregroundStyle(ZiranColor.ink3)
                 TextField("~/src/project", text: $workingDir)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
                     .font(ZiranFont.mono(12))
+                    .foregroundStyle(ZiranColor.ink)
+                    .focused($focusedField, equals: .workingDir)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(ZiranColor.paper2.opacity(0.65), in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
+                    .wuFocusRing(focusedField == .workingDir)
             }
 
-            HStack {
+            HStack(spacing: 10) {
                 Spacer()
                 Button("Cancel") { dismiss() }
+                    .buttonStyle(WuPressButtonStyle())
+                    .font(ZiranFont.serif(14.5))
+                    .foregroundStyle(ZiranColor.ink2)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
                     .keyboardShortcut(.cancelAction)
-                Button("Start thread") {
+
+                Button {
                     Task {
                         await appState.createSession(
                             backendID: selectedBackend,
@@ -337,13 +468,22 @@ public struct NewThreadSheet: View {
                         )
                         dismiss()
                     }
+                } label: {
+                    Text("Start thread")
+                        .font(ZiranFont.serif(14.5, weight: .medium))
+                        .foregroundStyle(ZiranColor.onSeal)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .background(ZiranColor.seal, in: RoundedRectangle(cornerRadius: 7))
                 }
+                .buttonStyle(WuPressButtonStyle())
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(22)
         .frame(width: 400)
         .background(ZiranColor.panel)
+        .onAppear { focusedField = .title }
     }
 }
 
@@ -353,6 +493,7 @@ public struct RenameThreadSheet: View {
     @Bindable var appState: AppState
     public let session: SessionSummary
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var titleFocused: Bool
     @State private var title: String
 
     public init(appState: AppState, session: SessionSummary) {
@@ -367,22 +508,44 @@ public struct RenameThreadSheet: View {
                 .font(ZiranFont.serif(20, weight: .medium))
                 .foregroundStyle(ZiranColor.ink)
             TextField("Title", text: $title)
-                .textFieldStyle(.roundedBorder)
-            HStack {
+                .textFieldStyle(.plain)
+                .font(ZiranFont.serif(16))
+                .foregroundStyle(ZiranColor.ink)
+                .focused($titleFocused)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(ZiranColor.paper2.opacity(0.65), in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
+                .wuFocusRing(titleFocused)
+            HStack(spacing: 10) {
                 Spacer()
                 Button("Cancel") { dismiss() }
+                    .buttonStyle(WuPressButtonStyle())
+                    .font(ZiranFont.serif(14.5))
+                    .foregroundStyle(ZiranColor.ink2)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
                     .keyboardShortcut(.cancelAction)
-                Button("Save") {
+                Button {
                     Task {
                         await appState.renameSession(sessionID: session.id, title: title)
                         dismiss()
                     }
+                } label: {
+                    Text("Save")
+                        .font(ZiranFont.serif(14.5, weight: .medium))
+                        .foregroundStyle(ZiranColor.onSeal)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .background(ZiranColor.seal, in: RoundedRectangle(cornerRadius: 7))
                 }
+                .buttonStyle(WuPressButtonStyle())
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
         .frame(width: 360)
         .background(ZiranColor.panel)
+        .onAppear { titleFocused = true }
     }
 }
