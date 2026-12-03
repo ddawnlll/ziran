@@ -112,6 +112,10 @@ final class FramingAndProtocolTests: XCTestCase {
         state.beginNewThread()
         XCTAssertEqual(state.newThreadProject, "/src/old")
         XCTAssertTrue(state.showNewThreadSheet)
+
+        state.addProject("/src/brand-new/")
+        state.addProject("/src/new")
+        XCTAssertEqual(state.knownProjects, ["/src/new", "/src/old", "/src/brand-new"])
     }
 
     @MainActor

@@ -404,14 +404,18 @@ public final class AppState {
             .map { ($0, buckets[$0]!) }
     }
 
-    /// Distinct project directories across all loaded sessions, most recently active first.
+    /// Distinct project directories across loaded sessions (most recently active first) plus saved projects.
     public var knownProjects: [String] {
         var latest: [String: Int64] = [:]
         for s in sessions {
             guard let dir = s.workingDir, !dir.isEmpty else { continue }
             latest[dir] = max(latest[dir] ?? 0, s.updatedAtMs)
         }
-        return latest.keys.sorted { latest[$0]! != latest[$1]! ? latest[$0]! > latest[$1]! : $0 < $1 }
+        var ordered = latest.keys.sorted { latest[$0]! != latest[$1]! ? latest[$0]! > latest[$1]! : $0 < $1 }
+        for saved in settings.savedProjects where !saved.isEmpty && latest[saved] == nil {
+            ordered.append(saved)
+        }
+        return ordered
     }
 
     /// Short display name for a project directory ("" means no project).
@@ -419,11 +423,34 @@ public final class AppState {
         dir.isEmpty ? "no project" : URL(fileURLWithPath: dir).lastPathComponent
     }
 
-    /// Opens the new-thread sheet pre-filled with `project` (defaults to the selected thread's project, else the latest one).
+    /// Opens the new-thread project picker, highlighting `project` if provided.
     public func beginNewThread(project: String? = nil) {
         let current = selectedSessionID.flatMap { id in sessions.first { $0.id == id }?.workingDir }
         newThreadProject = project ?? current ?? knownProjects.first
         showNewThreadSheet = true
+    }
+
+    /// Persists a user-chosen project folder so it stays available in the new-thread picker.
+    public func addProject(_ path: String) {
+        settings.addSavedProject(path)
+    }
+
+    /// Immediately dismisses the project picker and creates + opens a new thread for `project` (nil = personal chat).
+    public func startNewThread(project: String?, backendID: String? = nil) async {
+        let trimmed = project?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let workingDir = (trimmed?.isEmpty == false) ? trimmed : nil
+        if let workingDir {
+            settings.addSavedProject(workingDir)
+        }
+        let chosenBackend = backendID
+            ?? (backends.contains(where: { $0.id == settings.defaultBackendID }) ? settings.defaultBackendID : (backends.first?.id ?? settings.defaultBackendID))
+        showNewThreadSheet = false
+        await createSession(
+            backendID: chosenBackend,
+            title: nil,
+            workingDir: workingDir,
+            model: settings.defaultModel
+        )
     }
 
     public func visualState(for session: SessionSummary) -> ThreadVisualState {

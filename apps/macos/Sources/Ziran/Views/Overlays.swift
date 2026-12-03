@@ -367,152 +367,331 @@ public struct BrushPopoverView: View {
     }
 }
 
-// MARK: - New Thread Sheet (⌘N)
+// MARK: - New Thread Project Picker (⌘N)
 
 public struct NewThreadSheet: View {
     @Bindable var appState: AppState
-    @Environment(\.dismiss) private var dismiss
-    @FocusState private var focusedField: Field?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var searchFocused: Bool
 
     @State private var selectedBackend: String
-    @State private var title: String = ""
-    @State private var workingDir: String = ""
-
-    private enum Field { case title, workingDir }
+    @State private var query: String = ""
+    @State private var selectedIndex: Int = 0
 
     public init(appState: AppState) {
         self.appState = appState
-        self._selectedBackend = State(initialValue: appState.settings.defaultBackendID)
-        self._workingDir = State(initialValue: appState.newThreadProject ?? "")
+        let defaultID = appState.settings.defaultBackendID
+        let resolved = appState.backends.contains(where: { $0.id == defaultID })
+            ? defaultID
+            : (appState.backends.first?.id ?? defaultID)
+        self._selectedBackend = State(initialValue: resolved)
     }
 
-    /// Lets the user pick a local folder as the project. Paths are sent as-is, so this only fits a local adapter.
-    private func chooseFolder() {
+    private enum PickerRow: Identifiable {
+        case personal
+        case project(String)
+
+        var id: String {
+            switch self {
+            case .personal: return "__personal__"
+            case .project(let path): return path
+            }
+        }
+    }
+
+    private var filteredProjects: [String] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return appState.knownProjects }
+        return appState.knownProjects.filter { path in
+            AppState.projectName(path).lowercased().contains(q) || path.lowercased().contains(q)
+        }
+    }
+
+    private var rows: [PickerRow] {
+        var result: [PickerRow] = []
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty || "personal chat".contains(q) || "no project".contains(q) {
+            result.append(.personal)
+        }
+        result.append(contentsOf: filteredProjects.map { .project($0) })
+        return result
+    }
+
+    private func dismissPicker() {
+        withAnimation(ZiranMotion.ease(ZiranMotion.popoverDuration, reducedMotion: reduceMotion)) {
+            appState.showNewThreadSheet = false
+        }
+    }
+
+    /// Starts a new thread in `project` (nil = personal chat) and smoothly transitions to it.
+    private func start(project: String?) {
+        let backend = selectedBackend
+        withAnimation(ZiranMotion.ease(ZiranMotion.popoverDuration, reducedMotion: reduceMotion)) {
+            appState.showNewThreadSheet = false
+        }
+        Task {
+            await appState.startNewThread(project: project, backendID: backend)
+        }
+    }
+
+    /// Lets the user pick a local folder, saves it, and immediately opens a new thread in it.
+    private func addAndStartProject() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { workingDir = url.path }
+        panel.prompt = "Start thread"
+        if panel.runModal() == .OK, let url = panel.url {
+            appState.addProject(url.path)
+            start(project: url.path)
+        }
+    }
+
+    private func moveSelection(_ delta: Int) {
+        guard !rows.isEmpty else { return }
+        selectedIndex = max(0, min(rows.count - 1, selectedIndex + delta))
+    }
+
+    private func activateSelection() {
+        if rows.indices.contains(selectedIndex) {
+            switch rows[selectedIndex] {
+            case .personal:
+                start(project: nil)
+            case .project(let path):
+                start(project: path)
+            }
+            return
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
+            let expanded = (trimmed as NSString).expandingTildeInPath
+            appState.addProject(expanded)
+            start(project: expanded)
+        }
+    }
+
+    private func displayPath(_ path: String) -> String {
+        (path as NSString).abbreviatingWithTildeInPath
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("New thread")
-                .font(ZiranFont.serif(22, weight: .medium))
-                .foregroundStyle(ZiranColor.ink)
+        ZStack {
+            ZiranColor.ink.opacity(0.14)
+                .ignoresSafeArea()
+                .onTapGesture { dismissPicker() }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("backend")
-                    .font(ZiranFont.serif(13, italic: true))
-                    .foregroundStyle(ZiranColor.ink3)
-                HStack(spacing: 3) {
-                    let list = appState.backends.isEmpty
-                        ? [("jcode", "jcode"), ("pu", "pu")]
-                        : appState.backends.map { ($0.id, $0.name) }
-                    ForEach(list, id: \.0) { id, name in
-                        let isOn = selectedBackend == id
-                        Button {
-                            selectedBackend = id
-                        } label: {
-                            Text(name)
-                                .font(ZiranFont.mono(12))
-                                .foregroundStyle(isOn ? ZiranColor.ink : ZiranColor.ink3)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .background(isOn ? ZiranColor.panel : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 0) {
+                headerBar
+                    .padding(.horizontal, 18)
+                    .padding(.top, 16)
+                    .padding(.bottom, 12)
+
+                searchField
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 12)
+
+                Rectangle().fill(ZiranColor.line).frame(height: 1)
+
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        let currentRows = rows
+                        let personalVisible = currentRows.contains { if case .personal = $0 { return true }; return false }
+
+                        if personalVisible {
+                            pickerRowView(
+                                icon: "bubble.left",
+                                title: "Personal chat",
+                                subtitle: "No project folder",
+                                isHighlighted: selectedIndex == 0
+                            ) {
+                                start(project: nil)
+                            }
+                            .padding(.bottom, 6)
                         }
-                        .buttonStyle(WuPressButtonStyle())
+
+                        HStack {
+                            Text("projects")
+                                .font(ZiranFont.meta(11))
+                                .foregroundStyle(ZiranColor.ink3)
+                            Spacer()
+                            Button {
+                                addAndStartProject()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "folder.badge.plus")
+                                        .font(.system(size: 11, weight: .regular))
+                                    Text("Add project…")
+                                        .font(ZiranFont.ui(12, weight: .medium))
+                                }
+                                .foregroundStyle(ZiranColor.seal)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .wuHoverSurface(cornerRadius: 6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(WuPressButtonStyle())
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.top, 2)
+                        .padding(.bottom, 2)
+
+                        if filteredProjects.isEmpty {
+                            Text(query.isEmpty ? "No projects yet — add a folder or start a personal chat." : "No matching projects.")
+                                .font(ZiranFont.meta(12))
+                                .foregroundStyle(ZiranColor.ink3)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 12)
+                        } else {
+                            let offset = personalVisible ? 1 : 0
+                            ForEach(Array(filteredProjects.enumerated()), id: \.element) { idx, path in
+                                pickerRowView(
+                                    icon: "folder",
+                                    title: AppState.projectName(path),
+                                    subtitle: displayPath(path),
+                                    isHighlighted: selectedIndex == idx + offset
+                                ) {
+                                    start(project: path)
+                                }
+                            }
+                        }
                     }
+                    .padding(10)
                 }
-                .padding(3)
-                .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 8))
-            }
+                .frame(maxHeight: 300)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("title (optional)")
-                    .font(ZiranFont.serif(13, italic: true))
-                    .foregroundStyle(ZiranColor.ink3)
-                TextField("e.g. Adapter v5 reconnect", text: $title)
-                    .textFieldStyle(.plain)
-                    .font(ZiranFont.serif(16))
-                    .foregroundStyle(ZiranColor.ink)
-                    .focused($focusedField, equals: .title)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(ZiranColor.paper2.opacity(0.65), in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
-                    .wuFocusRing(focusedField == .title)
-            }
+                Rectangle().fill(ZiranColor.line).frame(height: 1)
 
-            VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text("project")
-                        .font(ZiranFont.serif(13, italic: true))
+                    Text("↑↓ choose  ·  ↩ start  ·  esc close")
+                        .font(ZiranFont.meta(11))
                         .foregroundStyle(ZiranColor.ink3)
                     Spacer()
-                    Menu {
-                        ForEach(appState.knownProjects, id: \.self) { dir in
-                            Button(AppState.projectName(dir)) { workingDir = dir }
-                        }
-                        if !appState.knownProjects.isEmpty { Divider() }
-                        Button("Choose folder…") { chooseFolder() }
-                        Button("No project") { workingDir = "" }
-                    } label: {
-                        Text("pick ▾")
-                            .font(ZiranFont.mono(10.5))
-                            .foregroundStyle(ZiranColor.seal)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
                 }
-                TextField("~/src/project", text: $workingDir)
-                    .textFieldStyle(.plain)
-                    .font(ZiranFont.mono(12))
-                    .foregroundStyle(ZiranColor.ink)
-                    .focused($focusedField, equals: .workingDir)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(ZiranColor.paper2.opacity(0.65), in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
-                    .wuFocusRing(focusedField == .workingDir)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 9)
+                .background(ZiranColor.paper2.opacity(0.6))
             }
-
-            HStack(spacing: 10) {
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .buttonStyle(WuPressButtonStyle())
-                    .font(ZiranFont.serif(14.5))
-                    .foregroundStyle(ZiranColor.ink2)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .keyboardShortcut(.cancelAction)
-
-                Button {
-                    Task {
-                        await appState.createSession(
-                            backendID: selectedBackend,
-                            title: title.isEmpty ? nil : title,
-                            workingDir: workingDir.isEmpty ? nil : workingDir
-                        )
-                        dismiss()
-                    }
-                } label: {
-                    Text("Start thread")
-                        .font(ZiranFont.serif(14.5, weight: .medium))
-                        .foregroundStyle(ZiranColor.onSeal)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 7)
-                        .background(ZiranColor.seal, in: RoundedRectangle(cornerRadius: 7))
-                }
-                .buttonStyle(WuPressButtonStyle())
-                .keyboardShortcut(.defaultAction)
-            }
+            .frame(width: 460)
+            .background(ZiranColor.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(ZiranColor.line, lineWidth: 1))
         }
-        .padding(22)
-        .frame(width: 400)
-        .background(ZiranColor.panel)
-        .onAppear { focusedField = .title }
+        .onAppear {
+            searchFocused = true
+            selectedIndex = 0
+        }
+        .onChange(of: query) { _, _ in
+            selectedIndex = 0
+        }
+        .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
+        .onKeyPress(.downArrow) { moveSelection(1); return .handled }
+        .onKeyPress(.return) { activateSelection(); return .handled }
+        .onKeyPress(.escape) { dismissPicker(); return .handled }
+    }
+
+    private var headerBar: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("New thread")
+                    .font(ZiranFont.editorial(22))
+                    .foregroundStyle(ZiranColor.ink)
+                Text("Pick a project or start a personal chat")
+                    .font(ZiranFont.meta(11.5))
+                    .foregroundStyle(ZiranColor.ink3)
+            }
+            Spacer()
+            if appState.backends.count > 1 {
+                HStack(spacing: 2) {
+                    ForEach(appState.backends, id: \.id) { backend in
+                        let isOn = selectedBackend == backend.id
+                        Button {
+                            selectedBackend = backend.id
+                        } label: {
+                            Text(backend.name)
+                                .font(ZiranFont.meta(11))
+                                .foregroundStyle(isOn ? ZiranColor.ink : ZiranColor.ink3)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(isOn ? ZiranColor.paper : .clear)
+                                )
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            Button {
+                dismissPicker()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(ZiranColor.ink3)
+                    .frame(width: 24, height: 24)
+                    .wuHoverSurface(cornerRadius: 6)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Close (Esc)")
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .light))
+                .foregroundStyle(ZiranColor.ink3)
+            TextField("Filter projects…", text: $query)
+                .textFieldStyle(.plain)
+                .font(ZiranFont.ui(13))
+                .foregroundStyle(ZiranColor.ink)
+                .focused($searchFocused)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .wuFocusRing(searchFocused, cornerRadius: 8)
+    }
+
+    private func pickerRowView(
+        icon: String,
+        title: String,
+        subtitle: String,
+        isHighlighted: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .light))
+                    .foregroundStyle(isHighlighted ? ZiranColor.seal : ZiranColor.ink2)
+                    .frame(width: 24, height: 24)
+                    .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(ZiranFont.ui(13.5, weight: .medium))
+                        .foregroundStyle(ZiranColor.ink)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(ZiranFont.meta(11))
+                        .foregroundStyle(ZiranColor.ink3)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer()
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(isHighlighted ? ZiranColor.seal : ZiranColor.ink3.opacity(0.6))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .wuHoverSurface(selected: isHighlighted, cornerRadius: 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(WuPressButtonStyle())
     }
 }
 

@@ -211,7 +211,7 @@ public struct SidebarView: View {
                             Spacer()
                             if !group.group.isEmpty {
                                 Button {
-                                    appState.beginNewThread(project: group.group)
+                                    Task { await appState.startNewThread(project: group.group) }
                                 } label: {
                                     Image(systemName: "plus")
                                         .font(.system(size: 11, weight: .light))

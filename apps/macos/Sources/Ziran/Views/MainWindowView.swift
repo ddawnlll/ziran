@@ -34,11 +34,29 @@ public struct MainWindowView: View {
     }
 
     public var body: some View {
+        splitView
+            .overlay { overlaysLayer }
+            .background(ZiranColor.paper.ignoresSafeArea())
+            .animation(ZiranMotion.ease(ZiranMotion.popoverDuration, reducedMotion: reduceMotion), value: appState.showGoToPalette)
+            .animation(ZiranMotion.ease(ZiranMotion.popoverDuration, reducedMotion: reduceMotion), value: appState.showNewThreadSheet)
+            .frame(minWidth: 640, minHeight: 480)
+            .preferredColorScheme(appState.settings.appearance.colorScheme)
+            .modifier(WindowDragBehaviorModifier())
+            .sheet(isPresented: $appState.showStartSheet) {
+                StartView(appState: appState)
+            }
+            .sheet(item: $renamingSession) { session in
+                RenameThreadSheet(appState: appState, session: session)
+            }
+    }
+
+    private var splitView: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView(appState: appState, renamingSession: $renamingSession)
                 .navigationSplitViewColumnWidth(min: 210, ideal: 244, max: 310)
         } detail: {
             centerContent
+                .animation(ZiranMotion.ease(ZiranMotion.popoverDuration, reducedMotion: reduceMotion), value: appState.selectedSessionID)
                 .inspector(isPresented: Binding(
                     get: { appState.settings.isInspectorOpen },
                     set: { appState.settings.isInspectorOpen = $0 }
@@ -63,25 +81,17 @@ public struct MainWindowView: View {
             toolbarItems
         }
         .toolbarBackground(.hidden, for: .windowToolbar)
-        .overlay {
-            if appState.showGoToPalette {
-                GoToPaletteView(appState: appState)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
-            }
+    }
+
+    @ViewBuilder
+    private var overlaysLayer: some View {
+        if appState.showGoToPalette {
+            GoToPaletteView(appState: appState)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
         }
-        .background(ZiranColor.paper.ignoresSafeArea())
-        .animation(ZiranMotion.ease(ZiranMotion.popoverDuration, reducedMotion: reduceMotion), value: appState.showGoToPalette)
-        .frame(minWidth: 640, minHeight: 480)
-        .preferredColorScheme(appState.settings.appearance.colorScheme)
-        .modifier(WindowDragBehaviorModifier())
-        .sheet(isPresented: $appState.showStartSheet) {
-            StartView(appState: appState)
-        }
-        .sheet(isPresented: $appState.showNewThreadSheet) {
+        if appState.showNewThreadSheet {
             NewThreadSheet(appState: appState)
-        }
-        .sheet(item: $renamingSession) { session in
-            RenameThreadSheet(appState: appState, session: session)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.975, anchor: .center)))
         }
     }
 

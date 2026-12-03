@@ -91,6 +91,9 @@ public final class SettingsStore {
     public var pushPreferences: PushPreferences {
         didSet { saveCodable(pushPreferences, key: "pushPreferences") }
     }
+    public var savedProjects: [String] {
+        didSet { saveCodable(savedProjects, key: "savedProjects") }
+    }
     private var sessionScenes: [String: SceneKind] {
         didSet { saveCodable(sessionScenes, key: "sessionScenes") }
     }
@@ -118,6 +121,7 @@ public final class SettingsStore {
         self.isInspectorOpen = defaults.object(forKey: keyPrefix + "isInspectorOpen") as? Bool ?? false
         self.isSidebarOpen = defaults.object(forKey: keyPrefix + "isSidebarOpen") as? Bool ?? true
         self.pushPreferences = Self.loadCodable(PushPreferences.self, defaults: defaults, key: keyPrefix + "pushPreferences") ?? PushPreferences()
+        self.savedProjects = Self.loadCodable([String].self, defaults: defaults, key: keyPrefix + "savedProjects") ?? []
         self.sessionScenes = Self.loadCodable([String: SceneKind].self, defaults: defaults, key: keyPrefix + "sessionScenes") ?? [:]
         self.drafts = Self.loadCodable([String: String].self, defaults: defaults, key: keyPrefix + "drafts") ?? [:]
     }
@@ -173,6 +177,15 @@ public final class SettingsStore {
         if activeServerID == id {
             activeServerID = servers.first?.id
         }
+    }
+
+    /// Saves a project directory path for quick selection in the new-thread picker.
+    public func addSavedProject(_ path: String) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let normalized = trimmed.count > 1 && trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+        savedProjects.removeAll { $0 == normalized }
+        savedProjects.insert(normalized, at: 0)
     }
 
     private func saveCodable<T: Encodable>(_ value: T, key: String) {
