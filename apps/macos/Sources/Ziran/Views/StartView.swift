@@ -81,9 +81,7 @@ public struct StartView: View {
                 .font(ZiranFont.serif(16))
                 .foregroundStyle(ZiranColor.ink2)
 
-            if let local = appState.localAdapterProbe {
-                localAdapterBanner(endpoint: local.endpoint)
-            }
+            localAdapterBanner(endpoint: appState.localAdapterProbe?.endpoint)
 
             HStack(spacing: 12) {
                 Rectangle().fill(ZiranColor.line).frame(height: 1)
@@ -150,16 +148,18 @@ public struct StartView: View {
         .frame(maxWidth: 620, alignment: .leading)
     }
 
-    private func localAdapterBanner(endpoint: ServerEndpoint) -> some View {
-        HStack(spacing: 12) {
+    private func localAdapterBanner(endpoint: ServerEndpoint?) -> some View {
+        let detected = endpoint != nil
+        let target = endpoint ?? ServerEndpoint(id: "local-default", name: "localhost", host: "localhost", httpPort: 7644, quicPort: 7645, useTLS: false, isLocal: true)
+        return HStack(spacing: 12) {
             Circle()
-                .fill(ZiranColor.green)
+                .fill(detected ? ZiranColor.green : ZiranColor.seal.opacity(0.55))
                 .frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
-                Text("The Ziran adapter is running on this Mac")
+                Text(detected ? "The Ziran adapter is running on this Mac" : "Local adapter on this Mac")
                     .font(ZiranFont.serif(16))
                     .foregroundStyle(ZiranColor.ink)
-                Text("\(endpoint.displayAddress) · jcode and pu")
+                Text(detected ? "\(target.displayAddress) · jcode and pu" : "\(target.displayAddress) · pair with local ziran-adapter-v5")
                     .font(ZiranFont.mono(11))
                     .foregroundStyle(ZiranColor.ink3)
             }
@@ -167,11 +167,11 @@ public struct StartView: View {
             Button {
                 Task { await connectLocal() }
             } label: {
-                Text("use it ↩")
+                Text(isWorking ? "Pairing…" : (detected ? "Use local ↩" : "Use local"))
                     .font(ZiranFont.mono(12))
                     .foregroundStyle(ZiranColor.seal)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
                     .background(ZiranColor.panel, in: RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(ZiranColor.line, lineWidth: 1))
             }
@@ -208,7 +208,7 @@ public struct StartView: View {
             try await appState.connectLocalAdapter(codeOverride: code.isEmpty ? nil : code)
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription + " — enter the adapter pair code below"
+            errorMessage = error.localizedDescription
         }
     }
 

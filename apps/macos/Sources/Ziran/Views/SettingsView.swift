@@ -206,6 +206,11 @@ public struct SettingsView: View {
                         .foregroundStyle(ZiranColor.ink3)
                 }
                 Spacer()
+                if !appState.connectionStatus.isConnected {
+                    Button("Use local") {
+                        Task { try? await appState.connectLocalAdapter() }
+                    }
+                }
                 Button("Pair server…") {
                     appState.showStartSheet = true
                 }

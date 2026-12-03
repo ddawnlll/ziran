@@ -218,5 +218,17 @@ final class LiveAdapterIntegrationTests: XCTestCase {
         // Verify explicit Stop cancellation calls adapter cancel RPC cleanly on connected session.
         await state.connect(to: ep, token: paired.token)
         await state.stopTurn(sessionID: "pu:demo-pu-1")
+
+        // Verify local pairing helper: honest error when no adapter is listening, and succeeds against live adapter.
+        state.disconnect()
+        do {
+            try await state.connectLocalAdapter(codeOverride: "test-pair-code", httpPort: httpPort + 99, quicPort: quicPort + 99)
+            XCTFail("Expected missing local adapter error")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("No local adapter listening"))
+        }
+
+        try await state.connectLocalAdapter(codeOverride: "test-pair-code", httpPort: httpPort, quicPort: quicPort)
+        XCTAssertTrue(state.connectionStatus.isConnected)
     }
 }

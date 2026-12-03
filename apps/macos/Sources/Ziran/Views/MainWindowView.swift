@@ -10,6 +10,8 @@ public struct MainWindowView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var inspectorVisible: Bool = true
     @State private var renamingSession: SessionSummary?
+    @State private var localPairError: String?
+    @State private var isPairingLocal: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(appState: AppState) {
@@ -119,15 +121,35 @@ public struct MainWindowView: View {
                 .foregroundStyle(ZiranColor.ink2)
 
             if !appState.connectionStatus.isConnected {
-                Button("Pair with server…") {
-                    appState.showStartSheet = true
+                HStack(spacing: 10) {
+                    Button(isPairingLocal ? "Pairing locally…" : "Use local") {
+                        Task { await pairLocalFromEmptyState() }
+                    }
+                    .buttonStyle(.plain)
+                    .font(ZiranFont.serif(15, weight: .medium))
+                    .foregroundStyle(ZiranColor.onSeal)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(ZiranColor.seal, in: RoundedRectangle(cornerRadius: 7))
+                    .disabled(isPairingLocal)
+
+                    Button("Pair with server…") {
+                        appState.showStartSheet = true
+                    }
+                    .buttonStyle(.plain)
+                    .font(ZiranFont.serif(15))
+                    .foregroundStyle(ZiranColor.ink2)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(ZiranColor.panel, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
-                .font(ZiranFont.serif(15, weight: .medium))
-                .foregroundStyle(ZiranColor.onSeal)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(ZiranColor.seal, in: RoundedRectangle(cornerRadius: 7))
+
+                if let localPairError {
+                    Text(localPairError)
+                        .font(ZiranFont.serif(14, italic: true))
+                        .foregroundStyle(ZiranColor.seal)
+                }
             }
             Spacer()
         }
@@ -213,6 +235,17 @@ public struct MainWindowView: View {
             }
             .keyboardShortcut("0", modifiers: [.option, .command])
             .help("Toggle inspector (⌥⌘0)")
+        }
+    }
+
+    private func pairLocalFromEmptyState() async {
+        isPairingLocal = true
+        localPairError = nil
+        defer { isPairingLocal = false }
+        do {
+            try await appState.connectLocalAdapter()
+        } catch {
+            localPairError = error.localizedDescription
         }
     }
 

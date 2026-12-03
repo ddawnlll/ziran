@@ -121,10 +121,20 @@ public final class AppState {
         await connect(to: stored, token: res.token)
     }
 
-    /// Connects to a paired local adapter if a token is stored, or tries default local pairing code if newly running locally.
-    public func connectLocalAdapter(codeOverride: String? = nil) async throws {
-        let local = localAdapterProbe?.endpoint
-            ?? ServerEndpoint(id: "local-default", name: "localhost", host: "localhost", httpPort: 7644, quicPort: 7645, useTLS: false, isLocal: true)
+    /// Connects to a paired local adapter if a token is stored, or pairs with localhost:7644 using default local code.
+    public func connectLocalAdapter(codeOverride: String? = nil, httpPort: Int = 7644, quicPort: Int = 7645) async throws {
+        if httpPort == 7644 && localAdapterProbe == nil {
+            await probeLocalAdapter()
+        }
+        let local = (httpPort == 7644 ? localAdapterProbe?.endpoint : nil)
+            ?? ServerEndpoint(id: "local-default", name: "localhost", host: "localhost", httpPort: httpPort, quicPort: quicPort, useTLS: false, isLocal: true)
+        guard let _ = await PairingClient.probeHealth(endpoint: local) else {
+            throw NSError(
+                domain: "ZiranLocalPairing",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "No local adapter listening on \(local.displayAddress). Start ziran-adapter-v5 and try again."]
+            )
+        }
         if let existing = settings.servers.first(where: { $0.host == local.host && $0.httpPort == local.httpPort }),
            let tok = credentials.loadToken(forServerID: existing.id) {
             showStartSheet = false
