@@ -163,7 +163,6 @@ final class FramingAndProtocolTests: XCTestCase {
 
     @MainActor
     func testMainWindowLayoutFitsBoundsWhenSwitchingPlacesUnpaired() async throws {
-        ZiranFont.registerBundledFonts()
         let suiteName = "ziran.layout.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -288,7 +287,7 @@ final class FramingAndProtocolTests: XCTestCase {
         let settings = SettingsStore(defaults: defaults, keyPrefix: "def.")
         XCTAssertFalse(settings.isInspectorOpen, "Inspector must be closed by default for new installations")
         XCTAssertTrue(settings.isSidebarOpen)
-        XCTAssertEqual(settings.proseFontSize, 15.5)
+        XCTAssertEqual(settings.proseFontSize, 15)
         settings.proseFontSize = 30.0
         XCTAssertEqual(settings.proseFontSize, 20.0)
         settings.isInspectorOpen = true

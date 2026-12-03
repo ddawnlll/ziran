@@ -12,10 +12,6 @@ struct ZiranApp: App {
     @State private var appState = AppState()
     @NSApplicationDelegateAdaptor(ZiranAppDelegate.self) private var delegate
 
-    init() {
-        ZiranFont.registerBundledFonts()
-    }
-
     var body: some Scene {
         WindowGroup(id: "main") {
             MainWindowView(appState: appState)
@@ -113,7 +109,7 @@ private struct ZiranCommands: Commands {
             .keyboardShortcut("-", modifiers: [.command])
 
             Button("Default Text Size") {
-                appState.settings.proseFontSize = 15.5
+                appState.settings.proseFontSize = Double(ZiranFont.conversationSize)
             }
             .keyboardShortcut("0", modifiers: [.command])
         }

@@ -23,12 +23,10 @@ app:
 	@rm -rf "$(APP_BUNDLE)"
 	@mkdir -p "$(APP_BUNDLE)/Contents/MacOS"
 	@mkdir -p "$(APP_BUNDLE)/Contents/Helpers"
-	@mkdir -p "$(APP_BUNDLE)/Contents/Resources/Fonts"
 	@mkdir -p "$(APP_BUNDLE)/Contents/Resources/Scenes"
 	@cp ".build/release/$(APP_NAME)" "$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME)"
 	cd ../../adapter-v5 && go build -o "$(CURDIR)/$(APP_BUNDLE)/Contents/Helpers/ziran-adapter-v5" ./cmd/ziran-adapter-v5
 	@cp "Resources/Info.plist" "$(APP_BUNDLE)/Contents/Info.plist"
-	@cp Resources/Fonts/*.ttf "$(APP_BUNDLE)/Contents/Resources/Fonts/"
 	@cp Resources/Scenes/* "$(APP_BUNDLE)/Contents/Resources/Scenes/"
 	@codesign --force --deep --sign - "$(APP_BUNDLE)"
 	@echo "Built $(APP_BUNDLE)"

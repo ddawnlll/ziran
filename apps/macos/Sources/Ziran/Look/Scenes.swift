@@ -1,4 +1,4 @@
-// WHY: Locates bundled fonts/paintings/washes/grain and draws paper texture, GPU painting drift, and window drag/visibility hooks.
+// WHY: Locates bundled artwork and draws paper texture, painting drift, and window drag/visibility hooks.
 // WHAT: AssetLocator, SceneKind catalog, cached NSImage loader, tiled grain, CALayer CABasicAnimation drift, and WindowObserverNSView.
 // WHERE: Look/Scenes.swift — used by Sidebar, Main window, Start, and Settings Scene tab.
 // INVARIANTS: Works inside Ziran.app and `swift test`; painting drift runs on WindowServer GPU (~0% CPU) and halts when hidden, inactive, or reduced-motion.
@@ -6,9 +6,9 @@
 import AppKit
 import SwiftUI
 
-/// Resolves bundled Resources/Fonts and Resources/Scenes for both Ziran.app and unbundled SwiftPM runs.
+/// Resolves bundled scene assets for both Ziran.app and unbundled SwiftPM runs.
 public enum AssetLocator {
-    /// Finds the base Resources directory containing Fonts and Scenes.
+    /// Finds the base Resources directory containing Scenes.
     public static func resourcesRoot() -> URL? {
         let fm = FileManager.default
         if let bundleRes = Bundle.main.resourceURL {
@@ -32,10 +32,6 @@ public enum AssetLocator {
             return sourceURL
         }
         return nil
-    }
-
-    public static func fontsDirectory() -> URL? {
-        resourcesRoot()?.appendingPathComponent("Fonts", isDirectory: true)
     }
 
     public static func scenesDirectory() -> URL? {
@@ -152,7 +148,7 @@ public struct PaperGrainOverlay: View {
         if let nsImage = SceneImageCache.shared.image(named: filename) {
             Image(nsImage: nsImage)
                 .resizable(resizingMode: .tile)
-                .opacity(colorScheme == .dark ? 0.35 : 0.45)
+                .opacity(0.18)
                 .blendMode(colorScheme == .dark ? .screen : .multiply)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)

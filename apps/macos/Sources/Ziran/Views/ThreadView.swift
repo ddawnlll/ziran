@@ -167,7 +167,7 @@ public struct ThreadView: View {
                                 }
                             } label: {
                                 Text(record.activeTurnID != nil ? "new output ↓" : "jump to latest ↓")
-                                    .font(ZiranFont.mono(10.5))
+                                    .font(ZiranFont.metadata)
                                     .foregroundStyle(ZiranColor.ink)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 5)
@@ -248,7 +248,7 @@ public struct ThreadView: View {
         return HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(titleText)
-                    .font(ZiranFont.editorial(24, weight: .medium))
+                    .font(ZiranFont.title)
                     .foregroundStyle(ZiranColor.ink)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -261,7 +261,7 @@ public struct ThreadView: View {
                     Text("·")
                     Text(headerStatus)
                 }
-                .font(ZiranFont.meta(11.5))
+                .font(ZiranFont.metadata)
                 .foregroundStyle(ZiranColor.ink3)
                 .lineLimit(1)
             }
@@ -275,7 +275,7 @@ public struct ThreadView: View {
         VStack(spacing: 10) {
             SealView(kind: agentKind, size: 30)
             Text("\(agentKind.rawValue) is free. Say what needs doing.")
-                .font(ZiranFont.serif(16, italic: true))
+                .font(ZiranFont.status)
                 .foregroundStyle(ZiranColor.ink3)
         }
         .frame(maxWidth: .infinity)
@@ -296,14 +296,14 @@ public struct ThreadView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(ZiranColor.ink3)
             Text("You were reading this on another device (message \(pos.messageIndex + 1)).")
-                .font(ZiranFont.serif(14.5))
+                .font(ZiranFont.body)
                 .foregroundStyle(ZiranColor.ink2)
             Spacer()
             Button("go there") {
                 appState.jumpToReadingPosition(sessionID: sessionID)
             }
             .buttonStyle(.plain)
-            .font(ZiranFont.serif(14, italic: true))
+            .font(ZiranFont.status)
             .foregroundStyle(ZiranColor.seal)
             .underline()
 
@@ -326,7 +326,7 @@ public struct ThreadView: View {
         HStack(spacing: 8) {
             Circle().fill(ZiranColor.seal).frame(width: 6, height: 6)
             Text(record.hasGap ? "Event gap detected — refreshed history from server." : "Saved on this Mac · reconciling with server…")
-                .font(ZiranFont.serif(13.5, italic: true))
+                .font(ZiranFont.status)
                 .foregroundStyle(ZiranColor.ink3)
             Spacer()
         }
@@ -336,7 +336,7 @@ public struct ThreadView: View {
         HStack(spacing: 8) {
             Circle().fill(ZiranColor.seal).frame(width: 7, height: 7)
             Text(message)
-                .font(ZiranFont.serif(14))
+                .font(ZiranFont.body)
                 .foregroundStyle(ZiranColor.ink2)
             Spacer()
         }
@@ -373,10 +373,10 @@ public struct ThreadView: View {
     private func stubRow(index: Int, preview: String?) -> some View {
         HStack(spacing: 10) {
             Text("\(index + 1)·")
-                .font(ZiranFont.mono(11))
+                .font(ZiranFont.metadata)
                 .foregroundStyle(ZiranColor.ink3)
             Text(preview ?? "loading message…")
-                .font(ZiranFont.serif(14.5, italic: true))
+                .font(ZiranFont.status)
                 .foregroundStyle(ZiranColor.ink3)
                 .lineLimit(1)
             Spacer()
@@ -403,7 +403,7 @@ public struct ThreadView: View {
         case "user":
             HStack(alignment: .top, spacing: 10) {
                 Text("\(item.index + 1)›")
-                    .font(ZiranFont.mono(12))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.seal)
                     .padding(.top, 2)
                 WuMarkdownView(text: content, baseFontSize: proseFontSize)
@@ -439,7 +439,7 @@ public struct ThreadView: View {
         case "system":
             if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(content)
-                    .font(ZiranFont.meta(12))
+                    .font(ZiranFont.status)
                     .foregroundStyle(ZiranColor.ink3)
                     .textSelection(.enabled)
                     .padding(.vertical, 2)
@@ -477,10 +477,10 @@ public struct ThreadView: View {
                             .stroke(ZiranColor.ink3, lineWidth: 1.4)
                             .frame(width: 11, height: 11)
                         Text(record.activeTurnID != nil ? "thinking…" : "thought")
-                            .font(ZiranFont.serif(14, italic: true))
+                            .font(ZiranFont.status)
                             .foregroundStyle(ZiranColor.ink3)
                         Text("›")
-                            .font(ZiranFont.mono(12))
+                            .font(ZiranFont.metadata)
                             .foregroundStyle(ZiranColor.ink3)
                             .rotationEffect(.degrees(showReasoning ? 90 : 0))
                     }
@@ -490,7 +490,7 @@ public struct ThreadView: View {
 
                 if showReasoning {
                     Text(record.liveReasoningText)
-                        .font(ZiranFont.serif(14.5, italic: true))
+                        .font(ZiranFont.conversation())
                         .foregroundStyle(ZiranColor.ink3)
                         .textSelection(.enabled)
                         .padding(.leading, 14)
@@ -514,7 +514,7 @@ public struct ThreadView: View {
             HStack(spacing: 8) {
                 BrailleSpinnerView(color: ZiranColor.blue, size: 13)
                 Text("working…")
-                    .font(ZiranFont.prose(14, italic: true))
+                    .font(ZiranFont.status)
                     .foregroundStyle(ZiranColor.ink3)
             }
             .transition(.opacity)
@@ -528,7 +528,7 @@ public struct ThreadView: View {
             HStack(alignment: .bottom, spacing: 10) {
                 TextField("write to \(agentKind.rawValue)…", text: draftBinding, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(ZiranFont.prose(proseFontSize))
+                    .font(ZiranFont.composer)
                     .foregroundStyle(ZiranColor.ink)
                     .focused($composerFocused)
                     .lineLimit(1...6)
@@ -549,9 +549,9 @@ public struct ThreadView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Text("stop")
-                                .font(ZiranFont.serif(14.5))
+                                .font(ZiranFont.body)
                             Text("⌘.")
-                                .font(ZiranFont.mono(10))
+                                .font(ZiranFont.metadata)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(ZiranColor.line, lineWidth: 1))
@@ -563,7 +563,7 @@ public struct ThreadView: View {
                         .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
                     }
                     .buttonStyle(WuPressButtonStyle())
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+                    .transition(.opacity)
                 }
 
                 sendStampButton
@@ -573,13 +573,13 @@ public struct ThreadView: View {
 
             HStack {
                 Text("\(appState.serverName) · \(record.session.workingDir ?? "~")")
-                    .font(ZiranFont.mono(10.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
                 Text(composerHint)
-                    .font(ZiranFont.mono(10.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
                     .lineLimit(1)
             }
@@ -649,10 +649,10 @@ private struct CompletedReasoningDisclosure: View {
                         .stroke(ZiranColor.ink3, lineWidth: 1.4)
                         .frame(width: 11, height: 11)
                     Text("thought for \(reasoning.durationSeconds)s")
-                        .font(ZiranFont.serif(14, italic: true))
+                        .font(ZiranFont.status)
                         .foregroundStyle(ZiranColor.ink3)
                     Text("›")
-                        .font(ZiranFont.mono(12))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.ink3)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 }
@@ -662,7 +662,7 @@ private struct CompletedReasoningDisclosure: View {
 
             if isExpanded {
                 Text(reasoning.text)
-                    .font(ZiranFont.serif(14.5, italic: true))
+                    .font(ZiranFont.conversation())
                     .foregroundStyle(ZiranColor.ink3)
                     .textSelection(.enabled)
                     .padding(.leading, 14)
@@ -703,12 +703,12 @@ private struct ToolCallRowView: View {
                     }
 
                     Text(entry.name)
-                        .font(ZiranFont.mono(11.5))
+                        .font(ZiranFont.navigation)
                         .foregroundStyle(ZiranColor.ink)
                         .frame(minWidth: 52, alignment: .leading)
 
                     Text(entry.summary)
-                        .font(ZiranFont.ui(13))
+                        .font(ZiranFont.body)
                         .foregroundStyle(ZiranColor.ink2)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -718,7 +718,8 @@ private struct ToolCallRowView: View {
 
                     if !entry.isDone {
                         Text(entry.startedAt, style: .timer)
-                            .font(ZiranFont.mono(11))
+                            .font(ZiranFont.metadata)
+                            .monospacedDigit()
                             .foregroundStyle(ZiranColor.blue)
                             .contentTransition(.numericText())
                     } else if !entry.meta.isEmpty {
@@ -747,7 +748,7 @@ private struct ToolCallRowView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(hits, id: \.self) { hit in
                         Text(hit)
-                            .font(ZiranFont.mono(11))
+                            .font(ZiranFont.code())
                             .foregroundStyle(ZiranColor.ink2)
                             .lineLimit(2)
                     }
@@ -758,11 +759,11 @@ private struct ToolCallRowView: View {
             case .webFetch(let url, let preview) where expanded:
                 VStack(alignment: .leading, spacing: 4) {
                     Text(url)
-                        .font(ZiranFont.mono(11))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.seal)
                     if !preview.isEmpty {
                         Text(preview)
-                            .font(ZiranFont.serif(14))
+                            .font(ZiranFont.body)
                             .foregroundStyle(ZiranColor.ink2)
                     }
                 }
@@ -773,10 +774,10 @@ private struct ToolCallRowView: View {
             case .browserAction(let url, let actions) where expanded:
                 VStack(alignment: .leading, spacing: 4) {
                     if !url.isEmpty {
-                        Text(url).font(ZiranFont.mono(11)).foregroundStyle(ZiranColor.seal)
+                        Text(url).font(ZiranFont.metadata).foregroundStyle(ZiranColor.seal)
                     }
                     ForEach(actions, id: \.self) { act in
-                        Text("· \(act)").font(ZiranFont.mono(11)).foregroundStyle(ZiranColor.ink2)
+                        Text("· \(act)").font(ZiranFont.metadata).foregroundStyle(ZiranColor.ink2)
                     }
                 }
                 .padding(10)
@@ -787,7 +788,7 @@ private struct ToolCallRowView: View {
                 if expanded && !entry.output.isEmpty {
                     ScrollView(.horizontal) {
                         Text(entry.output.prefix(2500))
-                            .font(ZiranFont.mono(11))
+                            .font(ZiranFont.code())
                             .foregroundStyle(ZiranColor.ink2)
                             .textSelection(.enabled)
                     }
@@ -812,10 +813,10 @@ private struct ToolCallRowView: View {
                         .foregroundStyle(str.hasPrefix("+") ? ZiranColor.green : (str.hasPrefix("-") ? ZiranColor.seal : ZiranColor.ink3))
                 }
             }
-            .font(ZiranFont.mono(11))
+            .font(ZiranFont.metadata)
         } else {
             Text(meta)
-                .font(ZiranFont.mono(11))
+                .font(ZiranFont.metadata)
                 .foregroundStyle(ZiranColor.ink3)
         }
     }
@@ -828,7 +829,7 @@ private struct DiffCardView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(diff.path)
-                    .font(ZiranFont.mono(11.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
                     .lineLimit(1)
                     .truncationMode(.head)
@@ -842,7 +843,7 @@ private struct DiffCardView: View {
                         Text("-\(diff.deletions)").foregroundStyle(ZiranColor.seal)
                     }
                 }
-                .font(ZiranFont.mono(11))
+                .font(ZiranFont.metadata)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -855,12 +856,12 @@ private struct DiffCardView: View {
                     ForEach(diff.lines) { line in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(line.lineNumber.map(String.init) ?? "")
-                                .font(ZiranFont.mono(10.5))
+                                .font(ZiranFont.code())
                                 .foregroundStyle(ZiranColor.ink3.opacity(0.8))
                                 .frame(width: 28, alignment: .trailing)
 
                             Text(prefix(for: line.kind) + line.text)
-                                .font(ZiranFont.mono(11.5))
+                                .font(ZiranFont.code())
                                 .foregroundStyle(color(for: line.kind))
                                 .strikethrough(line.kind == .deletion, color: ZiranColor.seal)
                                 .fixedSize(horizontal: true, vertical: false)
@@ -905,26 +906,26 @@ private struct PendingSendRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("›")
-                    .font(ZiranFont.mono(12))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.seal)
                 Text(pending.text)
-                    .font(ZiranFont.serif(16.5))
+                    .font(ZiranFont.conversation())
                     .foregroundStyle(ZiranColor.ink)
             }
             HStack(spacing: 10) {
                 Text(pending.state.label)
-                    .font(ZiranFont.mono(10.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(pending.state.isUnconfirmed ? ZiranColor.seal : ZiranColor.ink3)
 
                 if pending.state.isUnconfirmed {
                     Button("Retry", action: onRetry)
                         .buttonStyle(.plain)
-                        .font(ZiranFont.mono(10.5))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.seal)
                         .underline()
                     Button("Edit", action: onEdit)
                         .buttonStyle(.plain)
-                        .font(ZiranFont.mono(10.5))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.ink2)
                         .underline()
                 }
@@ -947,12 +948,12 @@ private struct PermissionPromptCard: View {
             HStack(spacing: 8) {
                 Circle().fill(ZiranColor.seal).frame(width: 8, height: 8)
                 Text("asks to run \(prompt.toolName)")
-                    .font(ZiranFont.serif(15, italic: true))
+                    .font(ZiranFont.status)
                     .foregroundStyle(ZiranColor.ink)
             }
 
             Text(prompt.description)
-                .font(ZiranFont.mono(12))
+                .font(ZiranFont.body)
                 .foregroundStyle(ZiranColor.ink2)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -961,7 +962,7 @@ private struct PermissionPromptCard: View {
                 allowOnceButton
                 Button(action: onAllowSession) {
                     Text("Always in thread")
-                        .font(ZiranFont.serif(14))
+                        .font(ZiranFont.body)
                         .foregroundStyle(ZiranColor.ink2)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
@@ -984,7 +985,7 @@ private struct PermissionPromptCard: View {
     private var allowOnceButton: some View {
         let btn = Button(action: onAllowOnce) {
             Text(allowShortcuts ? "Allow once ↩" : "Allow once")
-                .font(ZiranFont.serif(14.5, weight: .medium))
+                .font(ZiranFont.navigation)
                 .foregroundStyle(ZiranColor.onSeal)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
@@ -1004,7 +1005,7 @@ private struct PermissionPromptCard: View {
     private var denyButton: some View {
         let btn = Button(action: onDeny) {
             Text(allowShortcuts ? "Deny esc" : "Deny")
-                .font(ZiranFont.serif(14.5))
+                .font(ZiranFont.body)
                 .foregroundStyle(ZiranColor.ink3)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)

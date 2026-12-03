@@ -29,7 +29,6 @@ public struct StartView: View {
     public var body: some View {
         ZStack {
             ZiranColor.paper.ignoresSafeArea()
-            PaperGrainOverlay()
 
             HStack(spacing: 0) {
                 paintingStrip
@@ -82,15 +81,15 @@ public struct StartView: View {
     private var formArea: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("ziran")
-                .font(ZiranFont.mono(12))
+                .font(ZiranFont.metadata)
                 .foregroundStyle(ZiranColor.ink3)
 
             Text("Pair with your server")
-                .font(ZiranFont.serif(28, weight: .medium, relativeTo: .largeTitle))
+                .font(ZiranFont.title)
                 .foregroundStyle(ZiranColor.ink)
 
             Text("Start the adapter where jcode or pu runs. It prints a pairing code.")
-                .font(ZiranFont.serif(16))
+                .font(ZiranFont.body)
                 .foregroundStyle(ZiranColor.ink2)
 
             localAdapterBanner(endpoint: appState.localAdapterProbe?.endpoint)
@@ -98,7 +97,7 @@ public struct StartView: View {
             HStack(spacing: 12) {
                 Rectangle().fill(ZiranColor.line).frame(height: 1)
                 Text("or a server elsewhere")
-                    .font(ZiranFont.serif(13, italic: true))
+                    .font(ZiranFont.status)
                     .foregroundStyle(ZiranColor.ink3)
                 Rectangle().fill(ZiranColor.line).frame(height: 1)
             }
@@ -114,7 +113,7 @@ public struct StartView: View {
 
             if let errorMessage {
                 Text(errorMessage)
-                    .font(ZiranFont.serif(14))
+                    .font(ZiranFont.body)
                     .foregroundStyle(ZiranColor.seal)
             }
 
@@ -123,7 +122,7 @@ public struct StartView: View {
                     showLinkField.toggle()
                 }
                 .buttonStyle(.plain)
-                .font(ZiranFont.mono(11.5))
+                .font(ZiranFont.metadata)
                 .foregroundStyle(ZiranColor.ink2)
                 .underline()
 
@@ -135,7 +134,7 @@ public struct StartView: View {
                         dismiss()
                     }
                     .buttonStyle(.plain)
-                    .font(ZiranFont.serif(15))
+                    .font(ZiranFont.body)
                     .foregroundStyle(ZiranColor.ink3)
                 }
 
@@ -143,7 +142,7 @@ public struct StartView: View {
                     Task { await submitRemotePair() }
                 } label: {
                     Text(isWorking ? "Pairing…" : "Pair & connect")
-                        .font(ZiranFont.serif(15, weight: .medium))
+                        .font(ZiranFont.navigation)
                         .foregroundStyle(ZiranColor.onSeal)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 8)
@@ -169,10 +168,10 @@ public struct StartView: View {
                 .frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
                 Text(detected ? "The Ziran adapter is running on this Mac" : "Local adapter on this Mac")
-                    .font(ZiranFont.serif(16))
+                    .font(ZiranFont.body)
                     .foregroundStyle(ZiranColor.ink)
                 Text(detected ? "\(target.displayAddress) · jcode and pu" : "\(target.displayAddress) · start and pair local ziran-adapter-v5")
-                    .font(ZiranFont.mono(11))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
             }
             Spacer()
@@ -180,7 +179,7 @@ public struct StartView: View {
                 Task { await connectLocal() }
             } label: {
                 Text(appState.localLaunchStatus ?? (isWorking ? "Starting & pairing…" : (detected ? "Use local ↩" : "Use local")))
-                    .font(ZiranFont.mono(12))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.seal)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -199,11 +198,11 @@ public struct StartView: View {
         let isFocused = focusedField == field
         return VStack(alignment: .leading, spacing: 4) {
             Text(label)
-                .font(ZiranFont.serif(12.5, italic: true))
+                .font(ZiranFont.status)
                 .foregroundStyle(isFocused ? ZiranColor.seal : ZiranColor.ink3)
             TextField(placeholder, text: text)
                 .textFieldStyle(.plain)
-                .font(ZiranFont.mono(13))
+                .font(ZiranFont.metadata)
                 .foregroundStyle(ZiranColor.ink)
                 .focused($focusedField, equals: field)
                 .padding(.vertical, 6)

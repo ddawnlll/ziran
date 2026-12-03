@@ -26,7 +26,7 @@ public struct UnavailablePlaceView: View {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 11, weight: .regular))
                         Text(appState.selectedSessionID != nil ? "back to thread" : "back")
-                            .font(ZiranFont.mono(11.5))
+                            .font(ZiranFont.metadata)
                     }
                     .foregroundStyle(ZiranColor.ink3)
                     .padding(.horizontal, 6)
@@ -36,20 +36,20 @@ public struct UnavailablePlaceView: View {
                 .buttonStyle(WuPressButtonStyle())
 
                 Text(title)
-                    .font(ZiranFont.serif(28, weight: .medium, relativeTo: .largeTitle))
+                    .font(ZiranFont.title)
                     .foregroundStyle(ZiranColor.ink)
 
                 Text(subtitle)
-                    .font(ZiranFont.mono(12))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text(cardHeading)
-                        .font(ZiranFont.serif(18, weight: .medium))
+                        .font(ZiranFont.heading)
                         .foregroundStyle(ZiranColor.ink)
 
                     Text(detail)
-                        .font(ZiranFont.serif(15.5))
+                        .font(ZiranFont.body)
                         .foregroundStyle(ZiranColor.ink2)
 
                     if !appState.connectionStatus.isConnected {
@@ -58,7 +58,7 @@ public struct UnavailablePlaceView: View {
                                 Task { await useLocalFromPlace() }
                             }
                             .buttonStyle(WuPressButtonStyle())
-                            .font(ZiranFont.serif(15, weight: .medium))
+                            .font(ZiranFont.navigation)
                             .foregroundStyle(ZiranColor.onSeal)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 8)
@@ -69,7 +69,7 @@ public struct UnavailablePlaceView: View {
                                 appState.showStartSheet = true
                             }
                             .buttonStyle(WuPressButtonStyle())
-                            .font(ZiranFont.serif(15))
+                            .font(ZiranFont.body)
                             .foregroundStyle(ZiranColor.ink2)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 8)
@@ -80,7 +80,7 @@ public struct UnavailablePlaceView: View {
 
                         if let localPairError {
                             Text(localPairError)
-                                .font(ZiranFont.serif(14, italic: true))
+                                .font(ZiranFont.status)
                                 .foregroundStyle(ZiranColor.seal)
                         }
                     }

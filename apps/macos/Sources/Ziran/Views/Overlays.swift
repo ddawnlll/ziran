@@ -85,11 +85,11 @@ public struct GoToPaletteView: View {
                         .foregroundStyle(ZiranColor.ink3)
                     TextField("Go to a thread, or run a command", text: $query)
                         .textFieldStyle(.plain)
-                        .font(ZiranFont.serif(17))
+                        .font(ZiranFont.body)
                         .foregroundStyle(ZiranColor.ink)
                         .focused($isFocused)
                     Text("esc")
-                        .font(ZiranFont.mono(10.5))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.ink3)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
@@ -104,7 +104,7 @@ public struct GoToPaletteView: View {
                     LazyVStack(spacing: 2) {
                         if entries.isEmpty {
                             Text("Nothing by that name.")
-                                .font(ZiranFont.serif(15, italic: true))
+                                .font(ZiranFont.status)
                                 .foregroundStyle(ZiranColor.ink3)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 12)
@@ -132,7 +132,7 @@ public struct GoToPaletteView: View {
                     Text("esc close")
                     Spacer()
                 }
-                .font(ZiranFont.mono(10.5))
+                .font(ZiranFont.metadata)
                 .foregroundStyle(ZiranColor.ink3)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
@@ -176,12 +176,12 @@ public struct GoToPaletteView: View {
             case .session(let s):
                 SealView(kind: AgentKind.resolve(label: s.agentLabel, fallbackID: s.id), size: 20)
                 Text(s.title ?? s.id)
-                    .font(ZiranFont.serif(15.5))
+                    .font(ZiranFont.body)
                     .foregroundStyle(ZiranColor.ink)
                     .lineLimit(1)
                 Spacer()
                 Text(s.resolvedBackendID)
-                    .font(ZiranFont.mono(10.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
             case .command(_, let title, let icon, let shortcut):
                 Image(systemName: icon)
@@ -190,11 +190,11 @@ public struct GoToPaletteView: View {
                     .frame(width: 20, height: 20)
                     .overlay(RoundedRectangle(cornerRadius: 5).stroke(ZiranColor.line, lineWidth: 1))
                 Text(title)
-                    .font(ZiranFont.serif(15.5))
+                    .font(ZiranFont.body)
                     .foregroundStyle(ZiranColor.ink)
                 Spacer()
                 Text(shortcut)
-                    .font(ZiranFont.mono(10.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
@@ -205,7 +205,7 @@ public struct GoToPaletteView: View {
                     .foregroundStyle(ZiranColor.ink3)
                     .frame(width: 20)
                 Text(title)
-                    .font(ZiranFont.serif(15.5))
+                    .font(ZiranFont.body)
                     .foregroundStyle(ZiranColor.ink)
                 Spacer()
             }
@@ -259,16 +259,16 @@ public struct BrushPopoverView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Brush · \(backendID)")
-                .font(ZiranFont.serif(16, weight: .medium))
+                .font(ZiranFont.heading)
                 .foregroundStyle(ZiranColor.ink)
 
             if !caps.models {
                 Text("This backend does not expose model selection.")
-                    .font(ZiranFont.serif(14, italic: true))
+                    .font(ZiranFont.status)
                     .foregroundStyle(ZiranColor.ink3)
             } else if routes.isEmpty {
                 Text("No models advertised by \(backendID).")
-                    .font(ZiranFont.serif(14, italic: true))
+                    .font(ZiranFont.status)
                     .foregroundStyle(ZiranColor.ink3)
             } else {
                 ScrollView {
@@ -293,10 +293,10 @@ public struct BrushPopoverView: View {
                                         .frame(width: 8, height: 8)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(route.model)
-                                            .font(ZiranFont.mono(12))
+                                            .font(ZiranFont.metadata)
                                             .foregroundStyle(ZiranColor.ink)
                                         Text(route.provider)
-                                            .font(ZiranFont.mono(10))
+                                            .font(ZiranFont.metadata)
                                             .foregroundStyle(ZiranColor.ink3)
                                     }
                                     Spacer()
@@ -325,11 +325,11 @@ public struct BrushPopoverView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("effort")
-                            .font(ZiranFont.serif(13.5, italic: true))
+                            .font(ZiranFont.status)
                             .foregroundStyle(ZiranColor.ink3)
                         Spacer()
                         Text(currentEffort)
-                            .font(ZiranFont.mono(10.5))
+                            .font(ZiranFont.metadata)
                             .foregroundStyle(ZiranColor.ink2)
                     }
                     HStack(spacing: 6) {
@@ -511,7 +511,7 @@ public struct NewThreadSheet: View {
 
                         HStack {
                             Text("projects")
-                                .font(ZiranFont.meta(11))
+                                .font(ZiranFont.metadata)
                                 .foregroundStyle(ZiranColor.ink3)
                             Spacer()
                             Button {
@@ -521,7 +521,7 @@ public struct NewThreadSheet: View {
                                     Image(systemName: "folder.badge.plus")
                                         .font(.system(size: 11, weight: .regular))
                                     Text("Add project…")
-                                        .font(ZiranFont.ui(12, weight: .medium))
+                                        .font(ZiranFont.navigation)
                                 }
                                 .foregroundStyle(ZiranColor.seal)
                                 .padding(.horizontal, 8)
@@ -537,7 +537,7 @@ public struct NewThreadSheet: View {
 
                         if filteredProjects.isEmpty {
                             Text(query.isEmpty ? "No projects yet — add a folder or start a personal chat." : "No matching projects.")
-                                .font(ZiranFont.meta(12))
+                                .font(ZiranFont.status)
                                 .foregroundStyle(ZiranColor.ink3)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 12)
@@ -563,7 +563,7 @@ public struct NewThreadSheet: View {
 
                 HStack {
                     Text("↑↓ choose  ·  ↩ start  ·  esc close")
-                        .font(ZiranFont.meta(11))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.ink3)
                     Spacer()
                 }
@@ -592,10 +592,10 @@ public struct NewThreadSheet: View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("New thread")
-                    .font(ZiranFont.editorial(22))
+                    .font(ZiranFont.title)
                     .foregroundStyle(ZiranColor.ink)
                 Text("Pick a project or start a personal chat")
-                    .font(ZiranFont.meta(11.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
             }
             Spacer()
@@ -607,7 +607,7 @@ public struct NewThreadSheet: View {
                             selectedBackend = backend.id
                         } label: {
                             Text(backend.name)
-                                .font(ZiranFont.meta(11))
+                                .font(ZiranFont.metadata)
                                 .foregroundStyle(isOn ? ZiranColor.ink : ZiranColor.ink3)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
@@ -645,7 +645,7 @@ public struct NewThreadSheet: View {
                 .foregroundStyle(ZiranColor.ink3)
             TextField("Filter projects…", text: $query)
                 .textFieldStyle(.plain)
-                .font(ZiranFont.ui(13))
+                .font(ZiranFont.body)
                 .foregroundStyle(ZiranColor.ink)
                 .focused($searchFocused)
         }
@@ -672,11 +672,11 @@ public struct NewThreadSheet: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(ZiranFont.ui(13.5, weight: .medium))
+                        .font(ZiranFont.navigation)
                         .foregroundStyle(ZiranColor.ink)
                         .lineLimit(1)
                     Text(subtitle)
-                        .font(ZiranFont.meta(11))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.ink3)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -713,11 +713,11 @@ public struct RenameThreadSheet: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Rename thread")
-                .font(ZiranFont.serif(20, weight: .medium))
+                .font(ZiranFont.title)
                 .foregroundStyle(ZiranColor.ink)
             TextField("Title", text: $title)
                 .textFieldStyle(.plain)
-                .font(ZiranFont.serif(16))
+                .font(ZiranFont.body)
                 .foregroundStyle(ZiranColor.ink)
                 .focused($titleFocused)
                 .padding(.horizontal, 10)
@@ -729,7 +729,7 @@ public struct RenameThreadSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .buttonStyle(WuPressButtonStyle())
-                    .font(ZiranFont.serif(14.5))
+                    .font(ZiranFont.body)
                     .foregroundStyle(ZiranColor.ink2)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -741,7 +741,7 @@ public struct RenameThreadSheet: View {
                     }
                 } label: {
                     Text("Save")
-                        .font(ZiranFont.serif(14.5, weight: .medium))
+                        .font(ZiranFont.navigation)
                         .foregroundStyle(ZiranColor.onSeal)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 7)

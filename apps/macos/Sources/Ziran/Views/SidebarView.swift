@@ -57,20 +57,20 @@ public struct SidebarView: View {
             HStack(spacing: 7) {
                 ConnectionStatusDot(status: appState.connectionStatus)
                 Text(appState.serverName)
-                    .font(ZiranFont.mono(11.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink)
                     .lineLimit(1)
                     .help(appState.serverName)
                 Spacer()
                 Text(appState.backends.map(\.id).joined(separator: " · "))
-                    .font(ZiranFont.mono(10.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
             }
 
             if !appState.connectionStatus.isConnected {
                 HStack(spacing: 6) {
                     Text(appState.connectionStatus.statusText)
-                        .font(ZiranFont.serif(12.5, italic: true))
+                        .font(ZiranFont.status)
                         .foregroundStyle(ZiranColor.ink3)
                         .lineLimit(1)
                     Spacer()
@@ -79,7 +79,7 @@ public struct SidebarView: View {
                             Task { await appState.reconnectActiveServer() }
                         }
                         .buttonStyle(.plain)
-                        .font(ZiranFont.mono(10))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.seal)
                         .underline()
                     } else {
@@ -87,7 +87,7 @@ public struct SidebarView: View {
                             appState.showStartSheet = true
                         }
                         .buttonStyle(.plain)
-                        .font(ZiranFont.mono(10))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.seal)
                         .underline()
                     }
@@ -122,7 +122,7 @@ public struct SidebarView: View {
                     .foregroundStyle(ZiranColor.ink2)
                     .frame(width: 18)
                 Text(title)
-                    .font(ZiranFont.ui(13))
+                    .font(ZiranFont.navigation)
                     .foregroundStyle(ZiranColor.ink)
                     .lineLimit(1)
                 Spacer()
@@ -152,7 +152,7 @@ public struct SidebarView: View {
                 }
             } label: {
                 Text("sort: \(appState.settings.sessionSort.label.lowercased()) ▾")
-                    .font(ZiranFont.mono(10))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 2)
@@ -168,7 +168,7 @@ public struct SidebarView: View {
                 appState.settings.showArchived.toggle()
             } label: {
                 Text(appState.settings.showArchived ? "hiding archived: off" : "archived")
-                    .font(ZiranFont.mono(10))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(appState.settings.showArchived ? ZiranColor.seal : ZiranColor.ink3)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 2)
@@ -185,7 +185,7 @@ public struct SidebarView: View {
                 if appState.groupedSessions.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(appState.connectionStatus.isConnected ? "No threads yet. Press ⌘N to begin." : "Connect to a server to view threads.")
-                            .font(ZiranFont.serif(14, italic: true))
+                            .font(ZiranFont.status)
                             .foregroundStyle(ZiranColor.ink3)
 
                         if !appState.connectionStatus.isConnected {
@@ -194,7 +194,7 @@ public struct SidebarView: View {
                                 appState.showStartSheet = true
                             }
                             .buttonStyle(.plain)
-                            .font(ZiranFont.mono(11))
+                            .font(ZiranFont.metadata)
                             .foregroundStyle(ZiranColor.seal)
                             .underline()
                         }
@@ -204,7 +204,7 @@ public struct SidebarView: View {
                     ForEach(appState.groupedSessions, id: \.group) { group in
                         HStack(spacing: 6) {
                             Text(AppState.projectName(group.group))
-                                .font(ZiranFont.serif(13, italic: true))
+                                .font(ZiranFont.heading)
                                 .foregroundStyle(ZiranColor.ink3)
                                 .lineLimit(1)
                                 .help(group.group.isEmpty ? "Threads started without a working directory" : group.group)
@@ -239,7 +239,7 @@ public struct SidebarView: View {
                             Task { await appState.loadMoreSessionsPage() }
                         }
                         .buttonStyle(.plain)
-                        .font(ZiranFont.mono(11))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.seal)
                         .padding(12)
                     }
@@ -264,19 +264,19 @@ public struct SidebarView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(session.displayTitle)
-                        .font(ZiranFont.ui(13, weight: isSelected ? .medium : .regular))
+                        .font(ZiranFont.body)
                         .foregroundStyle(ZiranColor.ink)
                         .lineLimit(1)
 
                     HStack(spacing: 5) {
                         Text(session.resolvedBackendID)
-                            .font(ZiranFont.mono(9.5))
+                            .font(ZiranFont.metadata)
                             .foregroundStyle(ZiranColor.ink3)
-                            .padding(.horizontal, 3)
-                            .overlay(RoundedRectangle(cornerRadius: 3).stroke(ZiranColor.line, lineWidth: 1))
+                            .lineLimit(1)
+                        Text("·").font(ZiranFont.metadata).foregroundStyle(ZiranColor.ink3)
 
                         Text(statusSummary(for: session, visual: visual))
-                            .font(ZiranFont.meta(11))
+                            .font(ZiranFont.metadata)
                             .foregroundStyle(ZiranColor.ink3)
                             .lineLimit(1)
                     }
@@ -288,7 +288,6 @@ public struct SidebarView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(minHeight: 48)
-            .opacity(visual == .resting ? 0.65 : 1.0)
             .wuHoverSurface(selected: isSelected, cornerRadius: 8)
             .contentShape(Rectangle())
         }
@@ -353,10 +352,10 @@ public struct SidebarView: View {
                     Image(systemName: "square.and.pencil")
                         .font(.system(size: 13, weight: .light))
                     Text("new thread")
-                        .font(ZiranFont.ui(13))
+                        .font(ZiranFont.body)
                     Spacer()
                     Text("⌘N")
-                        .font(ZiranFont.mono(10.5))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.ink3)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)

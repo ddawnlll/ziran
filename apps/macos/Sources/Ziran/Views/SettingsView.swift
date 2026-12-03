@@ -32,7 +32,6 @@ public struct SettingsView: View {
     public var body: some View {
         ZStack {
             ZiranColor.paper.ignoresSafeArea()
-            PaperGrainOverlay()
 
             VStack(spacing: 0) {
                 tabHeader
@@ -69,7 +68,7 @@ public struct SettingsView: View {
                         Image(systemName: tab.icon)
                             .font(.system(size: 16, weight: .light))
                         Text(tab.rawValue)
-                            .font(ZiranFont.serif(13))
+                            .font(ZiranFont.body)
                     }
                     .foregroundStyle(isOn ? ZiranColor.ink : ZiranColor.ink3)
                     .frame(width: 78, height: 52)
@@ -89,7 +88,7 @@ public struct SettingsView: View {
         VStack(alignment: .leading, spacing: 20) {
             HStack {
                 Text("Appearance")
-                    .font(ZiranFont.ui(13, weight: .medium))
+                    .font(ZiranFont.navigation)
                     .foregroundStyle(ZiranColor.ink)
                 Spacer()
                 HStack(spacing: 2) {
@@ -101,7 +100,7 @@ public struct SettingsView: View {
                             }
                         }
                         .buttonStyle(WuPressButtonStyle())
-                        .font(ZiranFont.ui(13))
+                        .font(ZiranFont.body)
                         .foregroundStyle(isOn ? ZiranColor.ink : ZiranColor.ink2)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
@@ -114,7 +113,7 @@ public struct SettingsView: View {
 
             HStack(alignment: .firstTextBaseline) {
                 Text("Reading text size")
-                    .font(ZiranFont.ui(13, weight: .medium))
+                    .font(ZiranFont.navigation)
                     .foregroundStyle(ZiranColor.ink)
                 Spacer()
                 HStack(spacing: 10) {
@@ -125,25 +124,25 @@ public struct SettingsView: View {
                         .tint(ZiranColor.seal)
                         .frame(width: 150)
                     Text("\(appState.settings.proseFontSize, specifier: "%.1f") pt")
-                        .font(ZiranFont.mono(11.5))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.ink2)
                         .frame(width: 52, alignment: .trailing)
                     Button("Reset") {
-                        appState.settings.proseFontSize = 15.5
+                        appState.settings.proseFontSize = Double(ZiranFont.conversationSize)
                     }
                     .buttonStyle(WuPressButtonStyle())
-                    .font(ZiranFont.meta(11.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.seal)
                 }
             }
 
             HStack(alignment: .firstTextBaseline) {
                 Text("Scene for new threads")
-                    .font(ZiranFont.ui(13, weight: .medium))
+                    .font(ZiranFont.navigation)
                     .foregroundStyle(ZiranColor.ink)
                 Spacer()
                 Text("a thread keeps the scene it began with")
-                    .font(ZiranFont.meta(11.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
             }
 
@@ -185,7 +184,7 @@ public struct SettingsView: View {
                 )
 
                 Text(scene.displayName)
-                    .font(ZiranFont.serif(13))
+                    .font(ZiranFont.body)
                     .foregroundStyle(isSelected ? ZiranColor.ink : ZiranColor.ink2)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -201,12 +200,12 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Default brush")
-                        .font(ZiranFont.serif(17, weight: .medium))
+                        .font(ZiranFont.heading)
                         .foregroundStyle(ZiranColor.ink)
 
                     HStack {
                         Text("Backend")
-                            .font(ZiranFont.serif(15))
+                            .font(ZiranFont.body)
                             .foregroundStyle(ZiranColor.ink2)
                         Spacer()
                         HStack(spacing: 2) {
@@ -219,7 +218,7 @@ public struct SettingsView: View {
                                     appState.settings.defaultBackendID = id
                                 }
                                 .buttonStyle(WuPressButtonStyle())
-                                .font(ZiranFont.mono(11.5))
+                                .font(ZiranFont.metadata)
                                 .foregroundStyle(isOn ? ZiranColor.ink : ZiranColor.ink3)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 5)
@@ -234,7 +233,7 @@ public struct SettingsView: View {
                     if !routes.isEmpty {
                         HStack {
                             Text("Model")
-                                .font(ZiranFont.serif(15))
+                                .font(ZiranFont.body)
                                 .foregroundStyle(ZiranColor.ink2)
                             Spacer()
                             Picker("Default model", selection: Binding(
@@ -257,7 +256,7 @@ public struct SettingsView: View {
                     if appState.capabilities(for: appState.settings.defaultBackendID).reasoningEffort {
                         HStack {
                             Text("Reasoning effort")
-                                .font(ZiranFont.serif(15))
+                                .font(ZiranFont.body)
                                 .foregroundStyle(ZiranColor.ink2)
                             Spacer()
                             HStack(spacing: 4) {
@@ -267,7 +266,7 @@ public struct SettingsView: View {
                                         appState.settings.defaultEffort = level.isEmpty ? nil : level
                                     }
                                     .buttonStyle(WuPressButtonStyle())
-                                    .font(ZiranFont.mono(11))
+                                    .font(ZiranFont.metadata)
                                     .foregroundStyle(isOn ? ZiranColor.onSeal : ZiranColor.ink2)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 4)
@@ -283,16 +282,16 @@ public struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Notifications when Ziran is in the background")
-                        .font(ZiranFont.serif(17, weight: .medium))
+                        .font(ZiranFont.heading)
                         .foregroundStyle(ZiranColor.ink)
                     Toggle("Turn finished alerts", isOn: pushBinding(\.turns))
-                        .font(ZiranFont.serif(15))
+                        .font(ZiranFont.body)
                         .tint(ZiranColor.seal)
                     Toggle("Turn failure alerts", isOn: pushBinding(\.failures))
-                        .font(ZiranFont.serif(15))
+                        .font(ZiranFont.body)
                         .tint(ZiranColor.seal)
                     Toggle("Tool approval requests", isOn: pushBinding(\.approvals))
-                        .font(ZiranFont.serif(15))
+                        .font(ZiranFont.body)
                         .tint(ZiranColor.seal)
                 }
                 .padding(16)
@@ -324,10 +323,10 @@ public struct SettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Connected servers")
-                        .font(ZiranFont.serif(18, weight: .medium))
+                        .font(ZiranFont.heading)
                         .foregroundStyle(ZiranColor.ink)
                     Text("QUIC on UDP 7645 is primary; WebSocket on TCP 7644 is the silent fallback.")
-                        .font(ZiranFont.serif(13.5, italic: true))
+                        .font(ZiranFont.status)
                         .foregroundStyle(ZiranColor.ink3)
                 }
                 Spacer()
@@ -351,12 +350,12 @@ public struct SettingsView: View {
                     }
                 }
             ))
-            .font(ZiranFont.serif(14.5))
+            .font(ZiranFont.body)
             .tint(ZiranColor.seal)
 
             if appState.settings.servers.isEmpty {
                 Text("No paired servers yet.")
-                    .font(ZiranFont.serif(15, italic: true))
+                    .font(ZiranFont.status)
                     .foregroundStyle(ZiranColor.ink3)
                     .padding(.top, 16)
             } else {
@@ -369,16 +368,16 @@ public struct SettingsView: View {
                                     .frame(width: 8, height: 8)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(srv.name)
-                                        .font(ZiranFont.serif(15, weight: .medium))
+                                        .font(ZiranFont.navigation)
                                         .foregroundStyle(ZiranColor.ink)
                                     Text("\(srv.displayAddress) · quic \(srv.quicPort)")
-                                        .font(ZiranFont.mono(11))
+                                        .font(ZiranFont.metadata)
                                         .foregroundStyle(ZiranColor.ink3)
                                 }
                                 Spacer()
                                 if srv.id == appState.settings.activeServerID {
                                     Text(appState.connectionStatus.statusText)
-                                        .font(ZiranFont.mono(11))
+                                        .font(ZiranFont.metadata)
                                         .foregroundStyle(ZiranColor.seal)
                                         .lineLimit(1)
                                     if !appState.connectionStatus.isConnected {
@@ -386,7 +385,7 @@ public struct SettingsView: View {
                                             Task { await appState.reconnectActiveServer() }
                                         }
                                         .buttonStyle(WuPressButtonStyle())
-                                        .font(ZiranFont.mono(11))
+                                        .font(ZiranFont.metadata)
                                         .foregroundStyle(ZiranColor.seal)
                                         .underline()
                                     }
@@ -398,14 +397,14 @@ public struct SettingsView: View {
                                         }
                                     }
                                     .buttonStyle(WuPressButtonStyle())
-                                    .font(ZiranFont.mono(11))
+                                    .font(ZiranFont.metadata)
                                     .foregroundStyle(ZiranColor.ink2)
                                 }
                                 Button("Forget") {
                                     appState.forgetServer(id: srv.id)
                                 }
                                 .buttonStyle(WuPressButtonStyle())
-                                .font(ZiranFont.mono(11))
+                                .font(ZiranFont.metadata)
                                 .foregroundStyle(ZiranColor.ink3)
                             }
                             .padding(.horizontal, 14)

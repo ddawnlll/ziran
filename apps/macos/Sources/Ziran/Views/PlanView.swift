@@ -29,10 +29,10 @@ public struct PlanView: View {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("The plan")
-                            .font(ZiranFont.serif(28, weight: .medium, relativeTo: .largeTitle))
+                            .font(ZiranFont.title)
                             .foregroundStyle(ZiranColor.ink)
                         Text(record.session.title ?? sessionID)
-                            .font(ZiranFont.mono(11.5))
+                            .font(ZiranFont.metadata)
                             .foregroundStyle(ZiranColor.ink3)
                     }
                     Spacer()
@@ -42,10 +42,10 @@ public struct PlanView: View {
                 if steps.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("No plan steps recorded in this thread yet.")
-                            .font(ZiranFont.serif(16.5))
+                            .font(ZiranFont.body)
                             .foregroundStyle(ZiranColor.ink2)
                         Text("When the agent creates or updates a todo plan, steps appear here in place without reordering.")
-                            .font(ZiranFont.serif(14, italic: true))
+                            .font(ZiranFont.status)
                             .foregroundStyle(ZiranColor.ink3)
                     }
                     .padding(18)
@@ -73,11 +73,11 @@ public struct PlanView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("\(doneCount) of \(steps.count) done")
-                    .font(ZiranFont.mono(11.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink2)
                 Spacer()
                 Text("\(activeCount) at work · \(waitingCount) waiting")
-                    .font(ZiranFont.mono(11.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
             }
 
@@ -99,7 +99,7 @@ public struct PlanView: View {
                 Text("who").frame(width: 110, alignment: .leading)
                 Text("status").frame(width: 80, alignment: .trailing)
             }
-            .font(ZiranFont.mono(10.5))
+            .font(ZiranFont.metadata)
             .foregroundStyle(ZiranColor.ink3)
             .padding(.bottom, 6)
             .overlay(alignment: .bottom) { Rectangle().fill(ZiranColor.line).frame(height: 1) }
@@ -119,7 +119,7 @@ public struct PlanView: View {
                                 .frame(width: 10, height: 10)
 
                             Text(step.title)
-                                .font(ZiranFont.serif(16, italic: step.status == .active))
+                                .font(ZiranFont.status)
                                 .foregroundStyle(step.status == .waiting ? ZiranColor.ink3 : ZiranColor.ink)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -127,21 +127,21 @@ public struct PlanView: View {
                         HStack(spacing: 6) {
                             SealView(kind: AgentKind.resolve(label: step.owner, fallbackID: step.owner), size: 18)
                             Text(step.owner)
-                                .font(ZiranFont.mono(11))
+                                .font(ZiranFont.metadata)
                                 .foregroundStyle(ZiranColor.ink2)
                                 .lineLimit(1)
                         }
                         .frame(width: 110, alignment: .leading)
 
                         Text(step.elapsed)
-                            .font(ZiranFont.mono(11))
+                            .font(ZiranFont.metadata)
                             .foregroundStyle(step.status == .active ? ZiranColor.blue : ZiranColor.ink3)
                             .frame(width: 80, alignment: .trailing)
                     }
 
                     if !step.detail.isEmpty {
                         Text(step.detail)
-                            .font(ZiranFont.serif(14, italic: true))
+                            .font(ZiranFont.status)
                             .foregroundStyle(ZiranColor.ink3)
                             .padding(.leading, 20)
                     }

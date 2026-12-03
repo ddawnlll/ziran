@@ -30,7 +30,6 @@ public struct MenuBarView: View {
     public var body: some View {
         ZStack {
             ZiranColor.panel.ignoresSafeArea()
-            PaperGrainOverlay()
 
             VStack(alignment: .leading, spacing: 12) {
                 headerRow
@@ -38,7 +37,7 @@ public struct MenuBarView: View {
 
                 if appState.visibleSessions.isEmpty {
                     Text(appState.connectionStatus.isConnected ? "No threads yet." : appState.connectionStatus.statusText)
-                        .font(ZiranFont.serif(14, italic: true))
+                        .font(ZiranFont.status)
                         .foregroundStyle(ZiranColor.ink3)
                         .padding(.vertical, 8)
                 } else {
@@ -82,11 +81,11 @@ public struct MenuBarView: View {
         HStack {
             ConnectionStatusDot(status: appState.connectionStatus)
             Text(appState.serverName)
-                .font(ZiranFont.mono(11.5))
+                .font(ZiranFont.metadata)
                 .foregroundStyle(ZiranColor.ink)
             Spacer()
             Text(summaryText)
-                .font(ZiranFont.serif(12.5, italic: true))
+                .font(ZiranFont.status)
                 .foregroundStyle(ZiranColor.ink3)
         }
     }
@@ -100,7 +99,7 @@ public struct MenuBarView: View {
 
     private func sectionHeader(_ text: String) -> some View {
         Text(text)
-            .font(ZiranFont.serif(12.5, italic: true))
+            .font(ZiranFont.status)
             .foregroundStyle(ZiranColor.ink3)
     }
 
@@ -114,11 +113,11 @@ public struct MenuBarView: View {
                 SealView(kind: kind, size: 22)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(sess.title ?? sess.id)
-                        .font(ZiranFont.serif(15, weight: .medium))
+                        .font(ZiranFont.navigation)
                         .foregroundStyle(ZiranColor.ink)
                         .lineLimit(1)
                     Text(prompt != nil ? "asks to run a command" : "waiting for you")
-                        .font(ZiranFont.serif(12.5, italic: true))
+                        .font(ZiranFont.status)
                         .foregroundStyle(ZiranColor.ink3)
                 }
                 Spacer()
@@ -127,7 +126,7 @@ public struct MenuBarView: View {
 
             if let prompt {
                 Text(prompt.description)
-                    .font(ZiranFont.mono(11))
+                    .font(ZiranFont.body)
                     .foregroundStyle(ZiranColor.ink2)
                     .lineLimit(2)
 
@@ -138,7 +137,7 @@ public struct MenuBarView: View {
                         }
                     } label: {
                         Text("Allow")
-                            .font(ZiranFont.serif(13.5, weight: .medium))
+                            .font(ZiranFont.navigation)
                             .foregroundStyle(ZiranColor.onSeal)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 5)
@@ -152,7 +151,7 @@ public struct MenuBarView: View {
                         }
                     } label: {
                         Text("Deny")
-                            .font(ZiranFont.serif(13.5))
+                            .font(ZiranFont.body)
                             .foregroundStyle(ZiranColor.ink2)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 5)
@@ -179,11 +178,11 @@ public struct MenuBarView: View {
                 SealView(kind: kind, size: 22)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(sess.title ?? sess.id)
-                        .font(ZiranFont.serif(15))
+                        .font(ZiranFont.body)
                         .foregroundStyle(ZiranColor.ink)
                         .lineLimit(1)
                     Text(sess.resolvedBackendID)
-                        .font(ZiranFont.mono(10.5))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.ink3)
                 }
                 Spacer()
@@ -218,11 +217,11 @@ public struct MenuBarView: View {
         Button(action: action) {
             HStack {
                 Text(title)
-                    .font(ZiranFont.serif(14.5))
+                    .font(ZiranFont.body)
                     .foregroundStyle(ZiranColor.ink)
                 Spacer()
                 Text(shortcut)
-                    .font(ZiranFont.mono(10.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)

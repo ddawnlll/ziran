@@ -116,7 +116,7 @@ public final class SettingsStore {
         self.preferWebSocket = defaults.bool(forKey: keyPrefix + "preferWebSocket")
         self.sessionSort = SessionSortOrder(rawValue: defaults.string(forKey: keyPrefix + "sessionSort") ?? "") ?? .recent
         self.showArchived = defaults.bool(forKey: keyPrefix + "showArchived")
-        let storedFontSize = defaults.object(forKey: keyPrefix + "proseFontSize") as? Double ?? 15.5
+        let storedFontSize = defaults.object(forKey: keyPrefix + "proseFontSize") as? Double ?? Double(ZiranFont.conversationSize)
         self.proseFontSize = Self.clampFontSize(storedFontSize)
         self.isInspectorOpen = defaults.object(forKey: keyPrefix + "isInspectorOpen") as? Bool ?? false
         self.isSidebarOpen = defaults.object(forKey: keyPrefix + "isSidebarOpen") as? Bool ?? true

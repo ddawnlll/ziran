@@ -29,10 +29,10 @@ public struct SwarmView: View {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Swarm")
-                            .font(ZiranFont.serif(28, weight: .medium, relativeTo: .largeTitle))
+                            .font(ZiranFont.title)
                             .foregroundStyle(ZiranColor.ink)
                         Text("\(record.session.title ?? sessionID) · \(record.session.resolvedBackendID)")
-                            .font(ZiranFont.mono(11.5))
+                            .font(ZiranFont.metadata)
                             .foregroundStyle(ZiranColor.ink3)
                     }
                     Spacer()
@@ -42,7 +42,7 @@ public struct SwarmView: View {
                 if !relatedChildSessions.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("worker sessions")
-                            .font(ZiranFont.serif(13.5, italic: true))
+                            .font(ZiranFont.status)
                             .foregroundStyle(ZiranColor.ink3)
                         ForEach(relatedChildSessions) { child in
                             Button {
@@ -52,10 +52,10 @@ public struct SwarmView: View {
                                     SealView(kind: AgentKind.resolve(label: child.agentLabel, fallbackID: child.id), size: 22)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(child.title ?? child.id)
-                                            .font(ZiranFont.serif(15.5))
+                                            .font(ZiranFont.body)
                                             .foregroundStyle(ZiranColor.ink)
                                         Text(child.status)
-                                            .font(ZiranFont.mono(11))
+                                            .font(ZiranFont.metadata)
                                             .foregroundStyle(ZiranColor.ink3)
                                     }
                                     Spacer()
@@ -73,10 +73,10 @@ public struct SwarmView: View {
                 if record.swarmMessages.isEmpty && relatedChildSessions.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("No swarm activity in this thread yet.")
-                            .font(ZiranFont.serif(16.5))
+                            .font(ZiranFont.body)
                             .foregroundStyle(ZiranColor.ink2)
                         Text("Direct per-agent swarm messaging and stopping individual workers are not available on this server yet.")
-                            .font(ZiranFont.serif(14, italic: true))
+                            .font(ZiranFont.status)
                             .foregroundStyle(ZiranColor.ink3)
                     }
                     .padding(18)
@@ -89,10 +89,10 @@ public struct SwarmView: View {
                             SealView(kind: AgentKind.resolve(label: msg.from, fallbackID: msg.from), size: 22)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(msg.from)
-                                    .font(ZiranFont.mono(11.5))
+                                    .font(ZiranFont.metadata)
                                     .foregroundStyle(ZiranColor.ink3)
                                 Text(msg.text)
-                                    .font(ZiranFont.serif(15.5))
+                                    .font(ZiranFont.conversation())
                                     .foregroundStyle(ZiranColor.ink)
                             }
                             Spacer()

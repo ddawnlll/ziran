@@ -43,7 +43,7 @@ public struct InspectorView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("steps")
-                        .font(ZiranFont.serif(13, italic: true))
+                        .font(ZiranFont.status)
                         .foregroundStyle(ZiranColor.ink3)
                     Spacer()
                     if caps.plan && !plan.isEmpty {
@@ -51,7 +51,7 @@ public struct InspectorView: View {
                             appState.threadSubView = .plan
                         }
                         .buttonStyle(.plain)
-                        .font(ZiranFont.serif(12.5, italic: true))
+                        .font(ZiranFont.status)
                         .foregroundStyle(ZiranColor.seal)
                     }
                 }
@@ -90,13 +90,13 @@ public struct InspectorView: View {
                 .frame(width: 9, height: 9)
 
             Text(label)
-                .font(ZiranFont.mono(10.5))
+                .font(ZiranFont.metadata)
                 .foregroundStyle(ZiranColor.ink3)
                 .frame(width: 44, alignment: .leading)
                 .lineLimit(1)
 
             Text(text)
-                .font(ZiranFont.ui(13))
+                .font(ZiranFont.body)
                 .foregroundStyle(isDone || isActive ? ZiranColor.ink2 : ZiranColor.ink3)
                 .lineLimit(1)
                 .help(text)
@@ -109,18 +109,18 @@ public struct InspectorView: View {
         let files = record?.filesTouched ?? []
         return VStack(alignment: .leading, spacing: 6) {
             Text("files touched")
-                .font(ZiranFont.serif(13, italic: true))
+                .font(ZiranFont.status)
                 .foregroundStyle(ZiranColor.ink3)
 
             if files.isEmpty {
                 Text("nothing written yet")
-                    .font(ZiranFont.serif(14, italic: true))
+                    .font(ZiranFont.status)
                     .foregroundStyle(ZiranColor.ink3)
             } else {
                 ForEach(files) { f in
                     HStack {
                         Text(f.path)
-                            .font(ZiranFont.mono(11))
+                            .font(ZiranFont.metadata)
                             .foregroundStyle(ZiranColor.ink2)
                             .lineLimit(1)
                             .truncationMode(.head)
@@ -136,7 +136,7 @@ public struct InspectorView: View {
                                     .foregroundStyle(ZiranColor.seal)
                             }
                         }
-                        .font(ZiranFont.mono(10.5))
+                        .font(ZiranFont.metadata)
                     }
                 }
             }
@@ -148,22 +148,22 @@ public struct InspectorView: View {
     private var backendSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("backend")
-                .font(ZiranFont.serif(13, italic: true))
+                .font(ZiranFont.status)
                 .foregroundStyle(ZiranColor.ink3)
 
             HStack(spacing: 6) {
                 Text(backendID)
-                    .font(ZiranFont.mono(12, weight: .medium))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink)
                 Text("via ziran-v5")
-                    .font(ZiranFont.mono(11))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
             }
 
             FlowChipLayout(spacing: 5) {
                 ForEach(caps.inspectorFlags, id: \.name) { item in
                     Text(item.name)
-                        .font(ZiranFont.mono(10))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(item.supported ? ZiranColor.ink2 : ZiranColor.ink3.opacity(0.45))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -187,7 +187,7 @@ public struct InspectorView: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             Text("brush")
-                .font(ZiranFont.serif(13, italic: true))
+                .font(ZiranFont.status)
                 .foregroundStyle(ZiranColor.ink3)
 
             Button {
@@ -195,7 +195,7 @@ public struct InspectorView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(model)
-                        .font(ZiranFont.mono(12))
+                        .font(ZiranFont.metadata)
                         .foregroundStyle(ZiranColor.ink)
                         .lineLimit(1)
 
@@ -208,7 +208,7 @@ public struct InspectorView: View {
                                     .frame(width: 9, height: 9)
                             }
                             Text(effort)
-                                .font(ZiranFont.mono(10.5))
+                                .font(ZiranFont.metadata)
                                 .foregroundStyle(ZiranColor.ink3)
                         }
                     }
@@ -230,7 +230,7 @@ public struct InspectorView: View {
     private var sceneSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("scene")
-                .font(ZiranFont.serif(13, italic: true))
+                .font(ZiranFont.status)
                 .foregroundStyle(ZiranColor.ink3)
 
             if let img = SceneImageCache.shared.image(named: scene.paintingFilename) {
@@ -248,7 +248,7 @@ public struct InspectorView: View {
 
             HStack {
                 Text(scene.displayName)
-                    .font(ZiranFont.serif(14.5))
+                    .font(ZiranFont.body)
                     .foregroundStyle(ZiranColor.ink)
                 Spacer()
                 Menu {
@@ -259,7 +259,7 @@ public struct InspectorView: View {
                     }
                 } label: {
                     Text("change")
-                        .font(ZiranFont.serif(13.5, italic: true))
+                        .font(ZiranFont.status)
                         .foregroundStyle(ZiranColor.seal)
                         .underline(color: ZiranColor.line)
                         .padding(.horizontal, 4)

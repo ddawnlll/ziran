@@ -17,7 +17,6 @@ final class VisualSnapshotTests: XCTestCase {
             throw XCTSkip("ZIRAN_VISUAL_OUT not set")
         }
 
-        ZiranFont.registerBundledFonts()
         let outDir = URL(fileURLWithPath: outPath, isDirectory: true)
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 

@@ -87,11 +87,11 @@ public struct MainWindowView: View {
     private var overlaysLayer: some View {
         if appState.showGoToPalette {
             GoToPaletteView(appState: appState)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                .transition(.opacity)
         }
         if appState.showNewThreadSheet {
             NewThreadSheet(appState: appState)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.975, anchor: .center)))
+                .transition(.opacity)
         }
     }
 
@@ -122,6 +122,7 @@ public struct MainWindowView: View {
                 ZiranColor.paper
                 ThreadWashHeader(scene: activeScene)
                 PaperGrainOverlay()
+                    .frame(height: 150)
             }
             .ignoresSafeArea()
         }
@@ -130,13 +131,13 @@ public struct MainWindowView: View {
     private var emptyWorkspaceState: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(appState.connectionStatus.isConnected ? "Select or begin a thread" : "Not connected")
-                .font(ZiranFont.serif(28, weight: .medium))
+                .font(ZiranFont.title)
                 .foregroundStyle(ZiranColor.ink)
 
             Text(appState.connectionStatus.isConnected
                  ? "Press ⌘N to start a thread with jcode or pu, or pick one from the sidebar."
                  : "Pair with your local or remote Ziran adapter to begin.")
-                .font(ZiranFont.serif(16))
+                .font(ZiranFont.body)
                 .foregroundStyle(ZiranColor.ink2)
 
             if !appState.connectionStatus.isConnected {
@@ -145,7 +146,7 @@ public struct MainWindowView: View {
                         Task { await pairLocalFromEmptyState() }
                     }
                     .buttonStyle(.plain)
-                    .font(ZiranFont.serif(15, weight: .medium))
+                    .font(ZiranFont.navigation)
                     .foregroundStyle(ZiranColor.onSeal)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
@@ -156,7 +157,7 @@ public struct MainWindowView: View {
                         appState.showStartSheet = true
                     }
                     .buttonStyle(.plain)
-                    .font(ZiranFont.serif(15))
+                    .font(ZiranFont.body)
                     .foregroundStyle(ZiranColor.ink2)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
@@ -166,7 +167,7 @@ public struct MainWindowView: View {
 
                 if let localPairError {
                     Text(localPairError)
-                        .font(ZiranFont.serif(14, italic: true))
+                        .font(ZiranFont.status)
                         .foregroundStyle(ZiranColor.seal)
                 }
             }
@@ -193,24 +194,18 @@ public struct MainWindowView: View {
 
         ToolbarItem(placement: .principal) {
             if availableSubViews.count > 1 && appState.selectedPlace == nil && appState.selectedSessionID != nil {
-                HStack(spacing: 2) {
-                    ForEach(availableSubViews) { tab in
-                        let isOn = appState.threadSubView == tab
-                        Button(tab.rawValue) {
-                            withAnimation(ZiranMotion.ease(0.22, reducedMotion: reduceMotion)) {
-                                appState.threadSubView = tab
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .font(ZiranFont.serif(13.5))
-                        .foregroundStyle(isOn ? ZiranColor.ink : ZiranColor.ink2)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(isOn ? ZiranColor.panel : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                let tabs = availableSubViews
+                Picker("Thread view", selection: Binding(
+                    get: { tabs.contains(appState.threadSubView) ? appState.threadSubView : .thread },
+                    set: { appState.threadSubView = $0 }
+                )) {
+                    ForEach(tabs) { tab in
+                        Text(tab.rawValue).tag(tab)
                     }
                 }
-                .padding(2)
-                .background(ZiranColor.paper2.opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
             }
         }
 
@@ -222,7 +217,7 @@ public struct MainWindowView: View {
                     HStack(spacing: 6) {
                         Circle().fill(ZiranColor.ink3).frame(width: 6, height: 6)
                         Text(brushChipLabel(for: sid))
-                            .font(ZiranFont.mono(11.5))
+                            .font(ZiranFont.metadata)
                             .foregroundStyle(ZiranColor.ink2)
                     }
                     .padding(.horizontal, 8)

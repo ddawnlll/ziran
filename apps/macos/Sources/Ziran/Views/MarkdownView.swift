@@ -309,7 +309,7 @@ public struct ParsedMarkdownDocument {
 private let quoteDepthKey = NSAttributedString.Key("ZiranQuoteDepth")
 
 public enum MarkdownDocumentParser {
-    public static func parse(_ source: String, baseFontSize: CGFloat = 15.5) -> ParsedMarkdownDocument {
+    public static func parse(_ source: String, baseFontSize: CGFloat = ZiranFont.conversationSize) -> ParsedMarkdownDocument {
         guard !source.isEmpty else {
             return ParsedMarkdownDocument(blocks: [])
         }
@@ -394,12 +394,12 @@ private struct DocumentBuilder {
                 return
             }
             appendProseSeparatorIfNeeded()
-            let pStyle = makeParagraphStyle(spacingAfter: 6, lineSpacing: 4.5)
+            let pStyle = makeParagraphStyle(spacingAfter: 8)
             let attr = renderInlines(
                 para.inlineChildren,
                 fontSize: quoteDepth > 0 ? max(13, baseFontSize - 0.5) : baseFontSize,
                 weight: .regular,
-                italic: quoteDepth > 0,
+                italic: false,
                 color: quoteDepth > 0 ? ZiranColor.nsInk2 : ZiranColor.nsInk,
                 paragraphStyle: pStyle
             )
@@ -485,7 +485,7 @@ private struct DocumentBuilder {
             appendProseSeparatorIfNeeded()
             let pStyle = makeParagraphStyle(spacingAfter: 6, lineSpacing: 4)
             let attr = NSAttributedString(string: html.rawHTML.trimmingCharacters(in: .whitespacesAndNewlines), attributes: [
-                .font: ZiranFont.nsMono(max(11.5, baseFontSize * 0.82)),
+                .font: ZiranFont.nsCode(max(11.5, baseFontSize * 0.82)),
                 .foregroundColor: ZiranColor.nsInk3,
                 .paragraphStyle: pStyle
             ])
@@ -520,7 +520,7 @@ private struct DocumentBuilder {
                 )
                 if isFirstChild {
                     let markerFont = isOrdered
-                        ? ZiranFont.nsMono(max(11.5, baseFontSize * 0.80))
+                        ? ZiranFont.nsProse(baseFontSize)
                         : ZiranFont.nsProse(baseFontSize, weight: .medium)
                     var prefixAttrs: [NSAttributedString.Key: Any] = [
                         .font: markerFont,
@@ -535,7 +535,7 @@ private struct DocumentBuilder {
                     para.inlineChildren,
                     fontSize: baseFontSize,
                     weight: .regular,
-                    italic: quoteDepth > 0,
+                    italic: false,
                     color: quoteDepth > 0 ? ZiranColor.nsInk2 : ZiranColor.nsInk,
                     paragraphStyle: pStyle
                 )
@@ -548,7 +548,8 @@ private struct DocumentBuilder {
 
     private mutating func appendProseSeparatorIfNeeded() {
         if proseBuffer.length > 0 && !proseBuffer.string.hasSuffix("\n") {
-            proseBuffer.append(NSAttributedString(string: "\n"))
+            let attributes = proseBuffer.attributes(at: proseBuffer.length - 1, effectiveRange: nil)
+            proseBuffer.append(NSAttributedString(string: "\n", attributes: attributes))
         }
     }
 
@@ -564,7 +565,7 @@ private struct DocumentBuilder {
     private func makeParagraphStyle(
         spacingBefore: CGFloat = 0,
         spacingAfter: CGFloat = 6,
-        lineSpacing: CGFloat = 4,
+        lineSpacing: CGFloat? = nil,
         firstLineIndent: CGFloat? = nil,
         headIndent: CGFloat? = nil,
         tabLocation: CGFloat? = nil
@@ -572,7 +573,7 @@ private struct DocumentBuilder {
         let p = NSMutableParagraphStyle()
         p.paragraphSpacingBefore = spacingBefore
         p.paragraphSpacing = spacingAfter
-        p.lineSpacing = lineSpacing
+        p.lineSpacing = lineSpacing ?? baseFontSize * 0.27
         let qIndent = CGFloat(quoteDepth) * 14.0
         p.firstLineHeadIndent = firstLineIndent ?? qIndent
         p.headIndent = headIndent ?? qIndent
@@ -644,9 +645,9 @@ private struct DocumentBuilder {
             }
 
         case let code as InlineCode:
-            let codeSize = max(11.5, (fontSize * 0.82).rounded(.toNearestOrAwayFromZero))
+            let codeSize = ZiranFont.codeSize(for: baseFontSize)
             var attrs: [NSAttributedString.Key: Any] = [
-                .font: ZiranFont.nsMono(codeSize, weight: weight == .semibold ? .medium : .regular),
+                .font: ZiranFont.nsCode(codeSize, weight: weight == .semibold ? .medium : .regular),
                 .foregroundColor: link != nil ? ZiranColor.nsSeal : color,
                 .backgroundColor: ZiranColor.nsPaper2
             ]
@@ -706,7 +707,7 @@ private struct DocumentBuilder {
 
         case let html as InlineHTML:
             var attrs: [NSAttributedString.Key: Any] = [
-                .font: ZiranFont.nsMono(max(11.5, fontSize * 0.82)),
+                .font: ZiranFont.nsCode(max(11.5, fontSize * 0.82)),
                 .foregroundColor: ZiranColor.nsInk3
             ]
             if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
@@ -846,7 +847,7 @@ public enum WuMathFormatter {
         func flushBase() {
             guard !buf.isEmpty else { return }
             var attrs: [NSAttributedString.Key: Any] = [
-                .font: ZiranFont.nsEditorial(fontSize + 0.5, weight: .regular, italic: true),
+                .font: ZiranFont.nsProse(fontSize + 0.5, weight: .regular, italic: true),
                 .foregroundColor: color
             ]
             if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
@@ -863,7 +864,7 @@ public enum WuMathFormatter {
                     flushBase()
                     let cleanScript = script.replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: "")
                     var attrs: [NSAttributedString.Key: Any] = [
-                        .font: ZiranFont.nsEditorial(max(10, fontSize * 0.72), weight: .regular, italic: true),
+                        .font: ZiranFont.nsProse(max(10, fontSize * 0.72), weight: .regular, italic: true),
                         .foregroundColor: color,
                         .baselineOffset: isSup ? fontSize * 0.34 : -fontSize * 0.22
                     ]
@@ -891,7 +892,7 @@ public enum WuMathFormatter {
         func flushBase() {
             if !buf.isEmpty {
                 result = result + SwiftUI.Text(buf)
-                    .font(ZiranFont.serif(fontSize, italic: true))
+                    .font(ZiranFont.conversation(fontSize))
                     .foregroundColor(ZiranColor.ink)
                 buf = ""
             }
@@ -906,7 +907,7 @@ public enum WuMathFormatter {
                     flushBase()
                     let cleanScript = script.replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: "")
                     result = result + SwiftUI.Text(cleanScript)
-                        .font(ZiranFont.serif(max(10, fontSize * 0.72), italic: true))
+                        .font(ZiranFont.conversation(max(10, fontSize * 0.72)))
                         .foregroundColor(ZiranColor.ink)
                         .baselineOffset(isSup ? fontSize * 0.34 : -fontSize * 0.22)
                     i = nextIdx
@@ -1020,7 +1021,7 @@ public struct WuMarkdownView: View {
     @State private var renderedText: String
     @State private var coalesceTask: Task<Void, Never>?
 
-    public init(text: String, baseFontSize: CGFloat = 15.5, isStreaming: Bool = false) {
+    public init(text: String, baseFontSize: CGFloat = ZiranFont.conversationSize, isStreaming: Bool = false) {
         self.text = text
         self.baseFontSize = baseFontSize
         self.isStreaming = isStreaming
@@ -1037,7 +1038,7 @@ public struct WuMarkdownView: View {
                     WuProseTextView(attributedString: attributed)
 
                 case .code(_, let lang, let code):
-                    CodeBlockCard(lang: lang, code: code, fontSize: max(11.5, baseFontSize * 0.80))
+                    CodeBlockCard(lang: lang, code: code, fontSize: ZiranFont.codeSize(for: baseFontSize))
 
                 case .mathBlock(_, let latex):
                     MathBlockCard(latex: latex)
@@ -1084,7 +1085,7 @@ private struct WuProseTextView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> ProseNSTextView {
-        let tv = ProseNSTextView()
+        let tv = ProseNSTextView(usingTextLayoutManager: true)
         tv.delegate = context.coordinator
         tv.isEditable = false
         tv.isSelectable = true
@@ -1147,7 +1148,8 @@ private final class ProseNSTextView: NSTextView {
 
     func measureSize(forWidth width: CGFloat) -> CGSize {
         guard let tc = textContainer else { return CGSize(width: width, height: 1) }
-        tc.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        let size = NSSize(width: width, height: .greatestFiniteMagnitude)
+        if tc.size != size { tc.size = size }
         if let tlm = textLayoutManager {
             tlm.ensureLayout(for: tlm.documentRange)
             let bounds = tlm.usageBoundsForTextContainer
@@ -1226,7 +1228,7 @@ public struct CodeBlockCard: View {
     @State private var highlighted: AttributedString?
     @Environment(\.colorScheme) private var colorScheme
 
-    public init(lang: String, code: String, fontSize: CGFloat = 12.5) {
+    public init(lang: String, code: String, fontSize: CGFloat = ZiranFont.codeSize) {
         self.lang = lang
         self.code = code
         self.fontSize = fontSize
@@ -1236,7 +1238,7 @@ public struct CodeBlockCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(lang.isEmpty ? "code" : lang)
-                    .font(ZiranFont.mono(10.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
                 Spacer()
                 Button(copied ? "copied" : "copy") {
@@ -1249,7 +1251,7 @@ public struct CodeBlockCard: View {
                     }
                 }
                 .buttonStyle(WuPressButtonStyle())
-                .font(ZiranFont.mono(10.5))
+                .font(ZiranFont.metadata)
                 .foregroundStyle(copied ? ZiranColor.green : ZiranColor.seal)
             }
             .padding(.horizontal, 12)
@@ -1258,7 +1260,7 @@ public struct CodeBlockCard: View {
 
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(highlighted ?? AttributedString(code))
-                    .font(ZiranFont.mono(fontSize))
+                    .font(ZiranFont.code(fontSize))
                     .foregroundStyle(ZiranColor.ink)
                     .fixedSize(horizontal: true, vertical: false)
                     .textSelection(.enabled)
@@ -1371,7 +1373,7 @@ public struct MathBlockCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("math")
-                    .font(ZiranFont.mono(10.5))
+                    .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
                 Spacer()
                 Button(copied ? "copied" : "copy LaTeX") {
@@ -1384,7 +1386,7 @@ public struct MathBlockCard: View {
                     }
                 }
                 .buttonStyle(WuPressButtonStyle())
-                .font(ZiranFont.mono(10.5))
+                .font(ZiranFont.metadata)
                 .foregroundStyle(copied ? ZiranColor.green : ZiranColor.seal)
             }
             .padding(.horizontal, 12)
@@ -1536,7 +1538,7 @@ private struct MathLineView: View {
                 case .sqrt(_, let inner):
                     HStack(alignment: .center, spacing: 1) {
                         Text("√")
-                            .font(ZiranFont.serif(16.5))
+                            .font(ZiranFont.conversation(16.5))
                             .foregroundStyle(ZiranColor.ink)
                         WuMathFormatter.inlineTextView(inner, fontSize: 15.5)
                             .padding(.top, 2)
@@ -1560,7 +1562,7 @@ private struct MatrixMathView: View {
         HStack(alignment: .center, spacing: 6) {
             if !isCases && !name.contains("aligned") {
                 Text(brackets.0)
-                    .font(ZiranFont.serif(CGFloat(max(24, rows.count * 20)), weight: .light))
+                    .font(ZiranFont.conversation(CGFloat(max(24, rows.count * 20))))
                     .foregroundStyle(ZiranColor.ink3)
             }
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
@@ -1580,7 +1582,7 @@ private struct MatrixMathView: View {
             }
             if !isCases && !name.contains("aligned") {
                 Text(brackets.1)
-                    .font(ZiranFont.serif(CGFloat(max(24, rows.count * 20)), weight: .light))
+                    .font(ZiranFont.conversation(CGFloat(max(24, rows.count * 20))))
                     .foregroundStyle(ZiranColor.ink3)
             }
         }

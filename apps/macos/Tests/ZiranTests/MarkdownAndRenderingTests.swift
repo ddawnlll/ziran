@@ -3,11 +3,43 @@
 // WHERE: Tests/ZiranTests/MarkdownAndRenderingTests.swift
 
 import AppKit
+import CoreText
 import SwiftUI
 import XCTest
 @testable import Ziran
 
 final class MarkdownAndRenderingTests: XCTestCase {
+    @MainActor
+    func testNativeFontsFallbackAndWrapAcrossWidths() throws {
+        let sample = "İstanbul, Straße, 日本語、中文、🏔️"
+        let document = MarkdownDocumentParser.parse("## Heading\n\n\(sample) with `code`\n\n1. First item")
+        guard case let .prose(_, text)? = document.blocks.first else {
+            return XCTFail("Expected selectable prose")
+        }
+        func font(at substring: String) throws -> NSFont {
+            let range = (text.string as NSString).range(of: substring)
+            XCTAssertNotEqual(range.location, NSNotFound)
+            guard range.location != NSNotFound else { throw CocoaError(.fileReadCorruptFile) }
+            return try XCTUnwrap(text.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont)
+        }
+        let prose = try font(at: sample)
+        XCTAssertEqual(prose, NSFont.systemFont(ofSize: 15))
+        XCTAssertEqual(try font(at: "code"), NSFont.monospacedSystemFont(ofSize: 13, weight: .regular))
+        XCTAssertGreaterThan(try font(at: "Heading").pointSize, prose.pointSize)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: sample, attributes: [.font: prose]))
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+            var glyphs = [CGGlyph](repeating: 0, count: CTRunGetGlyphCount(run))
+            CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs)
+            XCTAssertFalse(glyphs.contains(0), "Core Text returned a missing glyph")
+        }
+
+        let paragraph = Array(repeating: sample, count: 10).joined(separator: " ")
+        let host = NSHostingView(rootView: WuMarkdownView(text: paragraph).frame(width: 560))
+        let wide = host.fittingSize.height
+        host.rootView = WuMarkdownView(text: paragraph).frame(width: 240)
+        XCTAssertGreaterThan(host.fittingSize.height, wide)
+    }
+
     @MainActor
     func testRegressionFixturesTurkishGermanCJKEscapesTablesAndMath() {
         let fixture = #"""

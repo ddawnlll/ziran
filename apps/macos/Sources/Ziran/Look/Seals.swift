@@ -177,13 +177,13 @@ public struct BrailleSpinnerView: View {
     public var body: some View {
         if reduceMotion || !isWindowVisible || controlActiveState == .inactive {
             Text("⠋")
-                .font(ZiranFont.mono(size))
+                .font(ZiranFont.code(size))
                 .foregroundStyle(color)
         } else {
             TimelineView(.periodic(from: .now, by: 0.09)) { context in
                 let idx = Int(context.date.timeIntervalSinceReferenceDate / 0.09) % Self.frames.count
                 Text(Self.frames[abs(idx)])
-                    .font(ZiranFont.mono(size))
+                    .font(ZiranFont.code(size))
                     .foregroundStyle(color)
             }
         }

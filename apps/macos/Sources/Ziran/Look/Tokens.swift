@@ -123,7 +123,7 @@ public enum AppearancePreference: String, CaseIterable, Codable, Identifiable, S
     }
 }
 
-/// Calm non-bouncing press style for Ziran controls (98% scale + slight ink settle, 150ms).
+/// Calm non-bouncing press feedback without resampling button labels.
 public struct WuPressButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -131,7 +131,6 @@ public struct WuPressButtonStyle: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1.0)
             .opacity(configuration.isPressed ? 0.86 : 1.0)
             .animation(ZiranMotion.ease(ZiranMotion.hoverDuration, reducedMotion: reduceMotion), value: configuration.isPressed)
     }
