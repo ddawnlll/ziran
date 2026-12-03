@@ -190,40 +190,49 @@ public struct BrailleSpinnerView: View {
     }
 }
 
-/// Subtle hairline ink flow indicator shown beneath a running tool call; halts when hidden or reduced-motion.
+/// Subtle hairline ink flow indicator shown beneath a running tool call; GPU-animated and halts when hidden or reduced-motion.
 public struct InkFlowLine: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.isWindowVisible) private var isWindowVisible
+    @State private var swept: Bool = false
 
     public init() {}
+
+    private var shouldAnimate: Bool {
+        !reduceMotion && isWindowVisible && controlActiveState != .inactive
+    }
 
     public var body: some View {
         GeometryReader { geo in
             let w = max(geo.size.width, 1)
-            let animate = !reduceMotion && isWindowVisible && controlActiveState != .inactive
+            let barW = max(36, w * 0.28)
             ZStack(alignment: .leading) {
                 Capsule().fill(ZiranColor.line.opacity(0.6))
-                if animate {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                        let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
-                        let barW = max(36, w * 0.28)
-                        let x = -barW + (w + barW) * phase
-                        Capsule()
-                            .fill(ZiranColor.blue.opacity(0.75))
-                            .frame(width: barW)
-                            .offset(x: x)
-                    }
-                } else {
-                    Capsule()
-                        .fill(ZiranColor.blue.opacity(0.55))
-                        .frame(width: w * 0.35)
-                }
+                Capsule()
+                    .fill(ZiranColor.blue.opacity(shouldAnimate ? 0.75 : 0.55))
+                    .frame(width: shouldAnimate ? barW : w * 0.35)
+                    .offset(x: shouldAnimate ? (swept ? w : -barW) : 0)
             }
         }
         .frame(height: 1.5)
         .clipped()
         .accessibilityHidden(true)
+        .onAppear { updateSweep() }
+        .onChange(of: shouldAnimate) { _, _ in updateSweep() }
+    }
+
+    private func updateSweep() {
+        if shouldAnimate {
+            swept = false
+            withAnimation(.linear(duration: 1.8).repeatForever(autoreverses: false)) {
+                swept = true
+            }
+        } else {
+            withAnimation(.linear(duration: 0.01)) {
+                swept = false
+            }
+        }
     }
 }
 
@@ -233,6 +242,7 @@ public struct ConnectionStatusDot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.isWindowVisible) private var isWindowVisible
+    @State private var dimmed: Bool = false
 
     public init(status: ConnectionStatus) {
         self.status = status
@@ -247,30 +257,35 @@ public struct ConnectionStatusDot: View {
         }
     }
 
-    private var isTransitioning: Bool {
+    private var shouldPulse: Bool {
+        let transitioning: Bool
         switch status {
-        case .connecting, .reconnecting: return true
-        default: return false
+        case .connecting, .reconnecting: transitioning = true
+        default: transitioning = false
         }
+        return transitioning && !reduceMotion && isWindowVisible && controlActiveState != .inactive
     }
 
     public var body: some View {
-        let shouldPulse = isTransitioning && !reduceMotion && isWindowVisible && controlActiveState != .inactive
-        Group {
-            if shouldPulse {
-                TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
-                    let t = context.date.timeIntervalSinceReferenceDate
-                    let alpha = 0.4 + 0.6 * ((sin(t * (.pi * 1.1)) + 1.0) * 0.5)
-                    Circle()
-                        .fill(dotColor)
-                        .opacity(alpha)
-                }
-            } else {
-                Circle().fill(dotColor)
+        Circle()
+            .fill(dotColor)
+            .opacity(shouldPulse && dimmed ? 0.38 : 1.0)
+            .frame(width: 7, height: 7)
+            .animation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion), value: status)
+            .onAppear { updatePulse() }
+            .onChange(of: shouldPulse) { _, _ in updatePulse() }
+    }
+
+    private func updatePulse() {
+        if shouldPulse {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                dimmed = true
+            }
+        } else {
+            withAnimation(.linear(duration: 0.01)) {
+                dimmed = false
             }
         }
-        .frame(width: 7, height: 7)
-        .animation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion), value: status)
     }
 }
 

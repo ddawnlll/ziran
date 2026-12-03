@@ -160,7 +160,7 @@ public struct PaperGrainOverlay: View {
     }
 }
 
-/// Sidebar painting header with a calm 34-second breathing drift that pauses when hidden, inactive, or reduced-motion.
+/// Sidebar painting header with a calm 34-second CoreAnimation GPU drift that uses ~0% CPU and halts when hidden/inactive.
 public struct SidebarPaintingHeader: View {
     public let scene: SceneKind
     @Environment(\.colorScheme) private var colorScheme
@@ -172,66 +172,124 @@ public struct SidebarPaintingHeader: View {
         self.scene = scene
     }
 
+    private var shouldDrift: Bool {
+        !reduceMotion && isWindowVisible && controlActiveState != .inactive
+    }
+
     public var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .bottom) {
-                paintingLayer(size: geo.size)
-                LinearGradient(
-                    colors: [Color.clear, ZiranColor.side.opacity(0.65), ZiranColor.side],
-                    startPoint: UnitPoint(x: 0.5, y: 0.42),
-                    endPoint: UnitPoint(x: 0.5, y: 0.98)
-                )
+        ZStack(alignment: .bottom) {
+            ZStack {
+                if let img = SceneImageCache.shared.image(named: scene.paintingFilename) {
+                    DriftingPaintingBridge(
+                        image: img,
+                        isDark: colorScheme == .dark,
+                        shouldDrift: shouldDrift
+                    )
+                    .id(scene)
+                    .transition(.opacity)
+                } else {
+                    ZiranColor.side
+                }
             }
+            .animation(ZiranMotion.ease(ZiranMotion.sceneCrossFadeDuration, reducedMotion: reduceMotion), value: scene)
+
+            LinearGradient(
+                colors: [Color.clear, ZiranColor.side.opacity(0.65), ZiranColor.side],
+                startPoint: UnitPoint(x: 0.5, y: 0.42),
+                endPoint: UnitPoint(x: 0.5, y: 0.98)
+            )
+            .allowsHitTesting(false)
         }
         .frame(height: 178)
         .clipped()
     }
+}
 
-    /// Renders the painting with a true opacity cross-fade on scene switch and paused drift when hidden/inactive.
-    @ViewBuilder
-    private func paintingLayer(size: CGSize) -> some View {
-        let animate = !reduceMotion && isWindowVisible && controlActiveState != .inactive
-        ZStack {
-            if let img = SceneImageCache.shared.image(named: scene.paintingFilename) {
-                Group {
-                    if animate {
-                        TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
-                            let t = context.date.timeIntervalSinceReferenceDate
-                            let phase = (sin(t * (2.0 * .pi / 34.0)) + 1.0) * 0.5
-                            let scale = 1.03 + 0.07 * phase
-                            let dx = -12.0 * phase
-                            let dy = -6.0 * phase
-                            styledPainting(img, size: size)
-                                .scaleEffect(scale, anchor: UnitPoint(x: 0.6, y: 0.4))
-                                .offset(x: dx, y: dy)
-                        }
-                    } else {
-                        styledPainting(img, size: size)
-                            .scaleEffect(1.03)
-                    }
-                }
-                .id(scene)
-                .transition(.opacity)
-            } else {
-                ZiranColor.side
-            }
-        }
-        .animation(ZiranMotion.ease(ZiranMotion.sceneCrossFadeDuration, reducedMotion: reduceMotion), value: scene)
+/// Rung-2 AppKit bridge running the 34s Ken Burns drift on WindowServer GPU (`CABasicAnimation`) with zero SwiftUI ticks.
+private struct DriftingPaintingBridge: NSViewRepresentable {
+    let image: NSImage
+    let isDark: Bool
+    let shouldDrift: Bool
+
+    func makeNSView(context: Context) -> DriftingPaintingNSView {
+        let view = DriftingPaintingNSView()
+        view.configure(image: image, isDark: isDark, shouldDrift: shouldDrift)
+        return view
     }
 
-    /// Renders the painting with Night brightness/saturation adjustment when in dark mode.
-    private func styledPainting(_ img: NSImage, size: CGSize) -> some View {
-        Color.clear
-            .frame(width: size.width, height: size.height)
-            .overlay {
-                Image(nsImage: img)
-                    .resizable()
-                    .scaledToFill()
+    func updateNSView(_ nsView: DriftingPaintingNSView, context: Context) {
+        nsView.configure(image: image, isDark: isDark, shouldDrift: shouldDrift)
+    }
+}
+
+private final class DriftingPaintingNSView: NSView {
+    private let imageLayer = CALayer()
+    private let shadeLayer = CALayer()
+    private var currentDrift = false
+    private weak var lastImage: NSImage?
+    private var lastDark: Bool?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        imageLayer.contentsGravity = .resizeAspectFill
+        imageLayer.anchorPoint = CGPoint(x: 0.6, y: 0.4)
+        shadeLayer.backgroundColor = NSColor(srgbRed: 0.055, green: 0.086, blue: 0.075, alpha: 0.42).cgColor
+        layer?.addSublayer(imageLayer)
+        layer?.addSublayer(shadeLayer)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not implemented") }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.bounds = bounds
+        imageLayer.position = CGPoint(x: bounds.width * 0.6, y: bounds.height * 0.4)
+        shadeLayer.frame = bounds
+        CATransaction.commit()
+    }
+
+    func configure(image: NSImage, isDark: Bool, shouldDrift: Bool) {
+        if lastImage !== image {
+            lastImage = image
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            imageLayer.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            CATransaction.commit()
+        }
+        if lastDark != isDark {
+            lastDark = isDark
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            shadeLayer.isHidden = !isDark
+            CATransaction.commit()
+        }
+        if currentDrift != shouldDrift {
+            currentDrift = shouldDrift
+            if shouldDrift {
+                let fromT = CATransform3DMakeScale(1.03, 1.03, 1.0)
+                var toT = CATransform3DMakeTranslation(-10, -5, 0)
+                toT = CATransform3DScale(toT, 1.09, 1.09, 1.0)
+                let anim = CABasicAnimation(keyPath: "transform")
+                anim.fromValue = NSValue(caTransform3D: fromT)
+                anim.toValue = NSValue(caTransform3D: toT)
+                anim.duration = 17.0
+                anim.autoreverses = true
+                anim.repeatCount = .infinity
+                anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                imageLayer.transform = fromT
+                imageLayer.add(anim, forKey: "drift")
+            } else {
+                imageLayer.removeAnimation(forKey: "drift")
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                imageLayer.transform = CATransform3DMakeScale(1.03, 1.03, 1.0)
+                CATransaction.commit()
             }
-            .clipped()
-            .brightness(colorScheme == .dark ? -0.18 : 0.0)
-            .saturation(colorScheme == .dark ? 0.85 : 1.0)
-            .opacity(colorScheme == .dark ? 0.68 : 1.0)
+        }
     }
 }
 
@@ -333,28 +391,27 @@ private final class WindowObserverNSView: NSView {
             onVisibilityChange?(false)
             return
         }
+        guard observedWindow !== win else { return }
         win.isMovableByWindowBackground = true
         win.backgroundColor = NSColor(ZiranColor.paper)
-        if observedWindow !== win {
-            detachObservers()
-            observedWindow = win
-            let nc = NotificationCenter.default
-            let winNotifications: [Notification.Name] = [
-                NSWindow.didChangeOcclusionStateNotification,
-                NSWindow.didMiniaturizeNotification,
-                NSWindow.didDeminiaturizeNotification,
-                NSWindow.willCloseNotification,
-            ]
-            for name in winNotifications {
-                tokens.append(nc.addObserver(forName: name, object: win, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.emitVisibility() }
-                })
-            }
-            for name in [NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
-                tokens.append(nc.addObserver(forName: name, object: NSApp, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.emitVisibility() }
-                })
-            }
+        detachObservers()
+        observedWindow = win
+        let nc = NotificationCenter.default
+        let winNotifications: [Notification.Name] = [
+            NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification,
+            NSWindow.willCloseNotification,
+        ]
+        for name in winNotifications {
+            tokens.append(nc.addObserver(forName: name, object: win, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.emitVisibility() }
+            })
+        }
+        for name in [NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
+            tokens.append(nc.addObserver(forName: name, object: NSApp, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.emitVisibility() }
+            })
         }
         emitVisibility()
     }
