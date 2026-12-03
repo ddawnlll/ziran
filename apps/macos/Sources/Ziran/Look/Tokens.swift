@@ -27,18 +27,33 @@ public enum ZiranColor {
     public static let hover = dynamicAlpha(light: 0x16231D, lightAlpha: 0.045, dark: 0xDCE8DE, darkAlpha: 0.045)
     public static let shadow = dynamicAlpha(light: 0x16231D, lightAlpha: 0.16, dark: 0x000000, darkAlpha: 0.50)
 
+    // Dynamic AppKit NSColors for NSAttributedString / NSTextView rendering (auto-adapt to Day/Night).
+    public static let nsPaper = dynamicNS(light: 0xE5EBE0, dark: 0x0E1613)
+    public static let nsPaper2 = dynamicNS(light: 0xD6E0D3, dark: 0x17221D)
+    public static let nsInk = dynamicNS(light: 0x16231D, dark: 0xDCE8DE)
+    public static let nsInk2 = dynamicNS(light: 0x2D3C34, dark: 0xBCCFC1)
+    public static let nsInk3 = dynamicNS(light: 0x56685D, dark: 0x86998C)
+    public static let nsLine = dynamicNS(light: 0xBCCBBE, dark: 0x24342C)
+    public static let nsSeal = dynamicNS(light: 0x2E4374, dark: 0x93A6D9)
+    public static let nsBlue = dynamicNS(light: 0x34677A, dark: 0x7FAFBD)
+    public static let nsGreen = dynamicNS(light: 0x2F6B4E, dark: 0x6FA88A)
+
     /// Creates a dynamic SwiftUI Color backed by NSColor so macOS appearance switches automatically.
     private static func dynamic(light: UInt32, dark: UInt32) -> Color {
         dynamicAlpha(light: light, lightAlpha: 1.0, dark: dark, darkAlpha: 1.0)
     }
 
-    /// Creates a dynamic SwiftUI Color with explicit alpha per appearance.
-    private static func dynamicAlpha(light: UInt32, lightAlpha: CGFloat, dark: UInt32, darkAlpha: CGFloat) -> Color {
-        let ns = NSColor(name: nil) { appearance in
+    /// Creates a dynamic NSColor that resolves against the current macOS appearance.
+    private static func dynamicNS(light: UInt32, lightAlpha: CGFloat = 1.0, dark: UInt32, darkAlpha: CGFloat = 1.0) -> NSColor {
+        NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             return isDark ? nsColor(hex: dark, alpha: darkAlpha) : nsColor(hex: light, alpha: lightAlpha)
         }
-        return Color(nsColor: ns)
+    }
+
+    /// Creates a dynamic SwiftUI Color with explicit alpha per appearance.
+    private static func dynamicAlpha(light: UInt32, lightAlpha: CGFloat, dark: UInt32, darkAlpha: CGFloat) -> Color {
+        Color(nsColor: dynamicNS(light: light, lightAlpha: lightAlpha, dark: dark, darkAlpha: darkAlpha))
     }
 
     /// Converts a 24-bit RGB hex integer into an sRGB NSColor.

@@ -52,7 +52,7 @@ private struct ZiranCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Thread") {
                 openWindow(id: "main")
-                appState.showNewThreadSheet = true
+                appState.beginNewThread()
             }
             .keyboardShortcut("n", modifiers: [.command])
 
@@ -86,12 +86,36 @@ private struct ZiranCommands: Commands {
             ForEach(0..<5, id: \.self) { index in
                 if appState.visibleSessions.indices.contains(index) {
                     let sess = appState.visibleSessions[index]
-                    Button(sess.title ?? sess.id) {
+                    Button(sess.displayTitle) {
                         Task { await appState.openSession(sess.id) }
                     }
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command])
                 }
             }
+        }
+
+        CommandMenu("View") {
+            Button("Toggle Inspector") {
+                appState.settings.isInspectorOpen.toggle()
+            }
+            .keyboardShortcut("0", modifiers: [.option, .command])
+
+            Divider()
+
+            Button("Bigger Text") {
+                appState.settings.proseFontSize = SettingsStore.clampFontSize(appState.settings.proseFontSize + 1)
+            }
+            .keyboardShortcut("+", modifiers: [.command])
+
+            Button("Smaller Text") {
+                appState.settings.proseFontSize = SettingsStore.clampFontSize(appState.settings.proseFontSize - 1)
+            }
+            .keyboardShortcut("-", modifiers: [.command])
+
+            Button("Default Text Size") {
+                appState.settings.proseFontSize = 15.5
+            }
+            .keyboardShortcut("0", modifiers: [.command])
         }
     }
 }

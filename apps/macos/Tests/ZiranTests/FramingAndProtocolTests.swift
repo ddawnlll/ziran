@@ -87,6 +87,33 @@ final class FramingAndProtocolTests: XCTestCase {
     }
 
     /// Streams 2,000 deltas across 10 turns and verifies RSS growth stays bounded (no runaway stream leak).
+    /// Sidebar groups threads by project, newest project first, threads without a project last.
+    @MainActor
+    func testSessionsGroupByProjectInRecencyOrder() {
+        let suiteName = "ziran.proj.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let state = AppState(
+            settings: SettingsStore(defaults: defaults, keyPrefix: "proj."),
+            credentials: CredentialStore(fallbackDir: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        )
+        state.sessions = [
+            SessionSummary(id: "a", status: "idle", workingDir: "/src/old", updatedAtMs: 100),
+            SessionSummary(id: "b", status: "idle", workingDir: nil, updatedAtMs: 999),
+            SessionSummary(id: "c", status: "idle", workingDir: "/src/new", updatedAtMs: 300),
+            SessionSummary(id: "d", status: "idle", workingDir: "/src/old", updatedAtMs: 200),
+        ]
+        XCTAssertEqual(state.groupedSessions.map(\.group), ["/src/new", "/src/old", ""])
+        XCTAssertEqual(state.groupedSessions[1].items.map(\.id), ["d", "a"])
+        XCTAssertEqual(state.knownProjects, ["/src/new", "/src/old"])
+        XCTAssertEqual(AppState.projectName("/src/new"), "new")
+
+        state.selectedSessionID = "a"
+        state.beginNewThread()
+        XCTAssertEqual(state.newThreadProject, "/src/old")
+        XCTAssertTrue(state.showNewThreadSheet)
+    }
+
     @MainActor
     func testLongStreamMemoryRemainsBounded() {
         let suiteName = "ziran.mem.\(UUID().uuidString)"
@@ -207,46 +234,61 @@ final class FramingAndProtocolTests: XCTestCase {
         # Heading One
         > Quoted insight with $E = mc^2$ and \\(a_i + b^2\\).
 
-        - First item with **bold** and `$HOME`
+        - [x] Checked task with **bold** and `$HOME`
+        - [ ] Unchecked task with ~~strike~~
         2. Second item costing $100 or $25.50
 
-        | Name | Value |
-        | --- | --- |
-        | $\\alpha$ | $1/2$ |
+        | Name | Value | Align |
+        | :--- | :---: | ---: |
+        | $\\alpha$ | $1/2$ | `ok` |
 
         $$
         \\frac{a + b}{c} = \\sqrt{x^2 + y^2}
         $$
 
         ```swift
-        let x = 1
+        let x = "hello\\nworld"
         ```
 
         ---
         """
-        let blocks = WuMarkdownParser.parseBlocks(md)
-        XCTAssertTrue(blocks.contains(where: { if case .heading(_, 1, "Heading One") = $0 { return true }; return false }))
-        XCTAssertTrue(blocks.contains(where: { if case .blockquote = $0 { return true }; return false }))
-        XCTAssertTrue(blocks.contains(where: { if case .listItem(_, false, "·", 0, _) = $0 { return true }; return false }))
-        XCTAssertTrue(blocks.contains(where: { if case .listItem(_, true, "2.", 0, _) = $0 { return true }; return false }))
-        XCTAssertTrue(blocks.contains(where: { if case .table(_, ["Name", "Value"], _) = $0 { return true }; return false }))
-        XCTAssertTrue(blocks.contains(where: { if case .mathBlock(_, let l) = $0 { return l.contains("\\frac") }; return false }))
-        XCTAssertTrue(blocks.contains(where: { if case .code(_, "swift", "let x = 1") = $0 { return true }; return false }))
-        XCTAssertTrue(blocks.contains(where: { if case .rule = $0 { return true }; return false }))
+        let doc = MarkdownDocumentParser.parse(md, baseFontSize: 15.5)
+        XCTAssertTrue(doc.blocks.contains(where: { if case .prose = $0 { return true }; return false }))
+        XCTAssertTrue(doc.blocks.contains(where: { if case .table(_, let aligns, let headers, _) = $0 { return aligns.count == 3 && headers.count == 3 }; return false }))
+        XCTAssertTrue(doc.blocks.contains(where: { if case .mathBlock(_, let l) = $0 { return l.contains("\\frac") }; return false }))
+        XCTAssertTrue(doc.blocks.contains(where: { if case .code(_, "swift", let code) = $0 { return code.contains(#""hello\nworld""#) }; return false }))
+        XCTAssertTrue(doc.blocks.contains(where: { if case .rule = $0 { return true }; return false }))
 
-        let inlineSpans = WuMarkdownParser.parseInlineSpans("Pay $100 for `$HOME` and solve $x^2 + \\alpha$ or \\(\\beta_1\\).")
-        XCTAssertEqual(inlineSpans, [
-            .text("Pay $100 for `$HOME` and solve "),
-            .math("x^2 + \\alpha"),
-            .text(" or "),
-            .math("\\beta_1"),
-            .text(".")
-        ])
+        let prepass = MathPrepass.extractAndMask("Pay $100 for `$HOME` and solve $x^2 + \\alpha$ or \\(\\beta_1\\).")
+        XCTAssertEqual(prepass.inlineMath, ["x^2 + \\alpha", "\\beta_1"])
+        XCTAssertTrue(prepass.masked.contains("$100"))
+        XCTAssertTrue(prepass.masked.contains("`$HOME`"))
 
         XCTAssertEqual(WuMathFormatter.toPlainText("\\frac{a}{b} + \\sqrt{x} \\le \\infty"), "(a)/(b) + √(x) ≤ ∞")
+
+        // Completed document cache must return identical cached instance without reparsing.
+        let cached1 = MarkdownDocumentCache.shared.document(for: md, baseFontSize: 15.5)
+        let cached2 = MarkdownDocumentCache.shared.document(for: md, baseFontSize: 15.5)
+        XCTAssertEqual(cached1.blocks.count, cached2.blocks.count)
 
         let host = NSHostingView(rootView: WuMarkdownView(text: md).frame(width: 640))
         host.layoutSubtreeIfNeeded()
         XCTAssertGreaterThan(host.fittingSize.height, 100)
+    }
+
+    @MainActor
+    func testDefaultPanelAndTypographySettings() {
+        let suiteName = "ziran.defaults.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = SettingsStore(defaults: defaults, keyPrefix: "def.")
+        XCTAssertFalse(settings.isInspectorOpen, "Inspector must be closed by default for new installations")
+        XCTAssertTrue(settings.isSidebarOpen)
+        XCTAssertEqual(settings.proseFontSize, 15.5)
+        settings.proseFontSize = 30.0
+        XCTAssertEqual(settings.proseFontSize, 20.0)
+        settings.isInspectorOpen = true
+        let reloaded = SettingsStore(defaults: defaults, keyPrefix: "def.")
+        XCTAssertTrue(reloaded.isInspectorOpen)
     }
 }

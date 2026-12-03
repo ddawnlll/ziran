@@ -148,6 +148,66 @@ final class VisualSnapshotTests: XCTestCase {
         appState.threads[edgeSID] = edgeRec
         try capture(ThreadView(appState: appState, sessionID: edgeSID).background(ZiranColor.paper), size: CGSize(width: 820, height: 640), appearance: .aqua, to: outDir.appendingPathComponent("edge-cases.png"))
 
+        // 5c. Rich Markdown + Tables + Syntax-Highlighted Code + Math + Turkish/CJK + Narrow Window
+        let richSID = "jcode:rich-md"
+        let richSess = SessionSummary(
+            id: richSID,
+            backendID: "jcode",
+            title: "Rendering overhaul & Türkçe Markdown",
+            status: "done",
+            workingDir: "~/src/ziran",
+            updatedAtMs: nowMs,
+            agentLabel: "fox"
+        )
+        var richRec = ThreadRecord(session: richSess)
+        richRec.isAuthoritative = true
+        richRec.itemsByIndex[0] = HistoryItem(
+            index: 0,
+            role: "user",
+            content: "Tablo, kod bloğu, iç içe liste ve Türkçe karakterleri test et.",
+            byteLen: 60
+        )
+        richRec.itemsByIndex[1] = HistoryItem(
+            index: 1,
+            role: "assistant",
+            content: """
+            ## Özet — Rendering Mimarisi
+
+            Türkçe **şğıöçü**, Almanca *äöüß*, Çince 自然无为 ve satır içi kod `MarkdownDocumentParser.parse()` ile uyumlu.
+            Satır içi matematik: $E = mc^2$ ve \\(\\alpha_i + \\beta^2\\); fiyatlar $100 ve `$HOME` korunur.
+
+            > Tek bir `NSTextView` (TextKit 2) içinde çoklu paragraf seçimi ve alıntı çizgisi.
+
+            - [x] `swift-markdown` (cmark-gfm) AST
+            - [ ] 10k mesaj stres testi
+              1. Paylaşımlı sütun genişliği (`Grid`)
+              2. Yatay kaydırmalı kod blokları
+
+            | Bileşen | Durum | Bellek |
+            | :--- | :---: | ---: |
+            | `MarkdownView` | Hazır | 42 MB |
+            | `HighlightSwift` | Aktif | +4 MB |
+
+            ```swift
+            struct Greeting {
+                let message = "Merhaba\\nDünya"
+            }
+            ```
+
+            $$
+            \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}
+            $$
+            """,
+            byteLen: 720
+        )
+        richRec.totalMessageCount = 2
+        appState.threads[richSID] = richRec
+        try capture(ThreadView(appState: appState, sessionID: richSID).background(ZiranColor.paper), size: CGSize(width: 820, height: 820), appearance: .aqua, to: outDir.appendingPathComponent("rich-markdown-day.png"))
+        settings.appearance = .dark
+        try capture(ThreadView(appState: appState, sessionID: richSID).background(ZiranColor.paper), size: CGSize(width: 820, height: 820), appearance: .darkAqua, to: outDir.appendingPathComponent("rich-markdown-night.png"))
+        settings.appearance = .light
+        try capture(ThreadView(appState: appState, sessionID: richSID).background(ZiranColor.paper), size: CGSize(width: 520, height: 740), appearance: .aqua, to: outDir.appendingPathComponent("narrow-window.png"))
+
         // 6. Eight focused <=10s motion clips covering every design movement.
         try recordClip(name: "clip-window-open", size: CGSize(width: 900, height: 520), appearance: .aqua, outDir: outDir) {
             StartView(appState: appState)
@@ -369,7 +429,7 @@ final class VisualSnapshotTests: XCTestCase {
         window.appearance = NSAppearance(named: appearance)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.22))
 
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
         host.cacheDisplay(in: host.bounds, to: rep)

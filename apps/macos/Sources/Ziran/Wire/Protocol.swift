@@ -315,6 +315,21 @@ public struct SessionSummary: Codable, Equatable, Identifiable, Sendable {
         if let idx = id.firstIndex(of: ":") { return String(id[..<idx]) }
         return "jcode"
     }
+
+    public var displayTitle: String {
+        if let t = title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, t != id, !t.hasPrefix("session_") {
+            return t
+        }
+        // Format raw session_seedling_1796301162481_0ffc63ce into "seedling" if no title was provided.
+        if id.contains("session_") {
+            let clean = id.split(separator: ":").last.map(String.init) ?? id
+            let parts = clean.split(separator: "_")
+            if parts.count >= 2 && parts[0] == "session" {
+                return String(parts[1])
+            }
+        }
+        return title ?? id
+    }
 }
 
 public struct SessionsDeltaResponse: Codable, Equatable, Sendable {
@@ -343,21 +358,50 @@ public struct HistoryItem: Codable, Equatable, Identifiable, Sendable {
     public let index: Int
     public let role: String
     public let content: String?
+    public let reasoning: String?
     public let preview: String?
     public let byteLen: Int
     public let stub: Bool?
     public let toolCallID: String?
     public let toolName: String?
+    public let toolInput: String?
     public let timestampMs: Int64?
 
     public var id: Int { index }
 
     enum CodingKeys: String, CodingKey {
-        case index, role, content, preview, stub
+        case index, role, content, reasoning, preview, stub
         case byteLen = "byte_len"
         case toolCallID = "tool_call_id"
         case toolName = "tool_name"
+        case toolInput = "tool_input"
         case timestampMs = "timestamp_ms"
+    }
+
+    public init(
+        index: Int,
+        role: String,
+        content: String?,
+        reasoning: String? = nil,
+        preview: String? = nil,
+        byteLen: Int,
+        stub: Bool? = nil,
+        toolCallID: String? = nil,
+        toolName: String? = nil,
+        toolInput: String? = nil,
+        timestampMs: Int64? = nil
+    ) {
+        self.index = index
+        self.role = role
+        self.content = content
+        self.reasoning = reasoning
+        self.preview = preview
+        self.byteLen = byteLen
+        self.stub = stub
+        self.toolCallID = toolCallID
+        self.toolName = toolName
+        self.toolInput = toolInput
+        self.timestampMs = timestampMs
     }
 }
 

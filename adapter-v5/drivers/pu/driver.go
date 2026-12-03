@@ -271,16 +271,27 @@ func (d *Driver) GetHistory(_ context.Context, sessionID string, offset, limit i
 			})
 		case "tool_result", "tool_call":
 			var obj struct {
-				Name   string `json:"name"`
-				CallID string `json:"call_id"`
+				Name   string          `json:"name"`
+				CallID string          `json:"call_id"`
+				Input  json.RawMessage `json:"input"`
 			}
 			_ = json.Unmarshal(ev.Data, &obj)
+			toolInput := ""
+			if len(obj.Input) > 0 {
+				var s string
+				if json.Unmarshal(obj.Input, &s) == nil {
+					toolInput = s
+				} else if trimmed := strings.TrimSpace(string(obj.Input)); trimmed != "" && trimmed != "null" {
+					toolInput = trimmed
+				}
+			}
 			msgs = append(msgs, agentsdk.Message{
 				Index:       len(msgs),
 				Role:        "tool",
 				Content:     extractText(ev.Data),
 				ToolName:    obj.Name,
 				ToolCallID:  obj.CallID,
+				ToolInput:   toolInput,
 				TimestampMs: ts,
 			})
 		}

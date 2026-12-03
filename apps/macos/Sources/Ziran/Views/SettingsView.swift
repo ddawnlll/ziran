@@ -89,7 +89,7 @@ public struct SettingsView: View {
         VStack(alignment: .leading, spacing: 20) {
             HStack {
                 Text("Appearance")
-                    .font(ZiranFont.serif(17, weight: .medium))
+                    .font(ZiranFont.ui(13, weight: .medium))
                     .foregroundStyle(ZiranColor.ink)
                 Spacer()
                 HStack(spacing: 2) {
@@ -101,7 +101,7 @@ public struct SettingsView: View {
                             }
                         }
                         .buttonStyle(WuPressButtonStyle())
-                        .font(ZiranFont.serif(13.5))
+                        .font(ZiranFont.ui(13))
                         .foregroundStyle(isOn ? ZiranColor.ink : ZiranColor.ink2)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
@@ -113,12 +113,37 @@ public struct SettingsView: View {
             }
 
             HStack(alignment: .firstTextBaseline) {
+                Text("Reading text size")
+                    .font(ZiranFont.ui(13, weight: .medium))
+                    .foregroundStyle(ZiranColor.ink)
+                Spacer()
+                HStack(spacing: 10) {
+                    Slider(value: Binding(
+                        get: { appState.settings.proseFontSize },
+                        set: { appState.settings.proseFontSize = $0 }
+                    ), in: 13...20, step: 0.5)
+                        .tint(ZiranColor.seal)
+                        .frame(width: 150)
+                    Text("\(appState.settings.proseFontSize, specifier: "%.1f") pt")
+                        .font(ZiranFont.mono(11.5))
+                        .foregroundStyle(ZiranColor.ink2)
+                        .frame(width: 52, alignment: .trailing)
+                    Button("Reset") {
+                        appState.settings.proseFontSize = 15.5
+                    }
+                    .buttonStyle(WuPressButtonStyle())
+                    .font(ZiranFont.meta(11.5))
+                    .foregroundStyle(ZiranColor.seal)
+                }
+            }
+
+            HStack(alignment: .firstTextBaseline) {
                 Text("Scene for new threads")
-                    .font(ZiranFont.serif(17, weight: .medium))
+                    .font(ZiranFont.ui(13, weight: .medium))
                     .foregroundStyle(ZiranColor.ink)
                 Spacer()
                 Text("a thread keeps the scene it began with")
-                    .font(ZiranFont.serif(13.5, italic: true))
+                    .font(ZiranFont.meta(11.5))
                     .foregroundStyle(ZiranColor.ink3)
             }
 

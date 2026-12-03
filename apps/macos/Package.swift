@@ -1,8 +1,8 @@
 // swift-tools-version: 6.0
-// WHY: Defines the native macOS 14+ SwiftPM package for Ziran with zero third-party dependencies.
-// WHAT: Single executable target `Ziran` plus `ZiranTests` unit/integration test target.
+// WHY: Defines the native macOS 14+ SwiftPM package for Ziran.
+// WHAT: Single executable target `Ziran` plus `ZiranTests`, backed by Apple `swift-markdown` (cmark-gfm) and `HighlightSwift`.
 // WHERE: Root manifest for `apps/macos/`, built by `Makefile` and `swift build` / `swift test`.
-// INVARIANTS: macOS 14 minimum; no external package dependencies; system frameworks and system zlib only.
+// INVARIANTS: macOS 14 minimum; native SwiftUI/AppKit rendering (zero WebView).
 
 import PackageDescription
 
@@ -14,9 +14,17 @@ let package = Package(
     products: [
         .executable(name: "Ziran", targets: ["Ziran"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/swiftlang/swift-markdown.git", from: "0.5.0"),
+        .package(url: "https://github.com/appstefan/HighlightSwift.git", from: "1.2.0"),
+    ],
     targets: [
         .executableTarget(
             name: "Ziran",
+            dependencies: [
+                .product(name: "Markdown", package: "swift-markdown"),
+                .product(name: "HighlightSwift", package: "HighlightSwift"),
+            ],
             path: "Sources/Ziran",
             swiftSettings: [
                 .swiftLanguageMode(.v5)

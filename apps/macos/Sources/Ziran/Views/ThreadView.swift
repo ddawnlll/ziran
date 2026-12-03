@@ -53,36 +53,46 @@ public struct ThreadView: View {
             && record.activeTurnID == nil
     }
 
+    private var proseFontSize: CGFloat {
+        CGFloat(appState.settings.proseFontSize)
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             threadHeader
-                .frame(maxWidth: 760, alignment: .leading)
-                .padding(.horizontal, 36)
-                .padding(.top, 14)
+                .frame(maxWidth: 780, alignment: .leading)
+                .padding(.horizontal, 28)
+                .padding(.top, 12)
                 .padding(.bottom, 10)
                 .frame(maxWidth: .infinity)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(ZiranColor.line.opacity(0.55)).frame(height: 1)
+                }
 
             if let banner = record.readingBanner {
                 readingPositionBanner(banner)
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .padding(.horizontal, 36)
-                    .padding(.bottom, 10)
+                    .frame(maxWidth: 780, alignment: .leading)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
                     .frame(maxWidth: .infinity)
             }
 
             if !record.isAuthoritative || record.hasGap {
                 savedStateNotice
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .padding(.horizontal, 36)
-                    .padding(.bottom, 8)
+                    .frame(maxWidth: 780, alignment: .leading)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
                     .frame(maxWidth: .infinity)
             }
 
             if let err = record.lastError, !err.isEmpty {
                 errorNotice(err)
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .padding(.horizontal, 36)
-                    .padding(.bottom, 8)
+                    .frame(maxWidth: 780, alignment: .leading)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
                     .frame(maxWidth: .infinity)
             }
 
@@ -139,12 +149,11 @@ public struct ThreadView: View {
                                 .onDisappear { isNearBottom = false }
                         }
                         .scrollTargetLayout()
-                        .frame(maxWidth: 760, alignment: .leading)
-                        .padding(.horizontal, 36)
-                        .padding(.vertical, 10)
+                        .frame(maxWidth: 780, alignment: .leading)
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 14)
                         .frame(maxWidth: .infinity)
                     }
-                    .defaultScrollAnchor(.bottom)
                     .scrollPosition(id: $topIndex, anchor: .top)
                     .onChange(of: topIndex) { _, top in
                         if !isNearBottom, let top { appState.savedScrollIndex[sessionID] = top }
@@ -206,11 +215,14 @@ public struct ThreadView: View {
             }
 
             composerArea
-                .frame(maxWidth: 760, alignment: .leading)
-                .padding(.horizontal, 36)
-                .padding(.top, 8)
+                .frame(maxWidth: 780, alignment: .leading)
+                .padding(.horizontal, 28)
+                .padding(.top, 10)
                 .padding(.bottom, 14)
                 .frame(maxWidth: .infinity)
+                .overlay(alignment: .top) {
+                    Rectangle().fill(ZiranColor.line.opacity(0.55)).frame(height: 1)
+                }
         }
         .background(SwipeThreadBridge { offset in
             Task { await appState.selectRelativeThread(offset: offset) }
@@ -232,11 +244,11 @@ public struct ThreadView: View {
     // MARK: - Header & Banners
 
     private var threadHeader: some View {
-        let titleText = record.session.title ?? sessionID
+        let titleText = record.session.displayTitle
         return HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(titleText)
-                    .font(ZiranFont.serif(28, weight: .medium, relativeTo: .largeTitle))
+                    .font(ZiranFont.editorial(24, weight: .medium))
                     .foregroundStyle(ZiranColor.ink)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -249,12 +261,12 @@ public struct ThreadView: View {
                     Text("·")
                     Text(headerStatus)
                 }
-                .font(ZiranFont.mono(11.5))
+                .font(ZiranFont.meta(11.5))
                 .foregroundStyle(ZiranColor.ink3)
                 .lineLimit(1)
             }
             Spacer()
-            SealView(kind: agentKind, size: 32)
+            SealView(kind: agentKind, size: 30)
         }
     }
 
@@ -389,11 +401,12 @@ public struct ThreadView: View {
         let content = item.content ?? ""
         switch item.role {
         case "user":
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
                 Text("\(item.index + 1)›")
                     .font(ZiranFont.mono(12))
                     .foregroundStyle(ZiranColor.seal)
-                WuMarkdownView(text: content, baseFontSize: 17)
+                    .padding(.top, 2)
+                WuMarkdownView(text: content, baseFontSize: proseFontSize)
             }
             .padding(.top, 4)
 
@@ -403,12 +416,13 @@ public struct ThreadView: View {
                     return cached
                 }
                 let name = item.toolName ?? "tool"
-                let parsed = ToolParser.parse(name: name, input: content, output: content)
+                let input = item.toolInput ?? ""
+                let parsed = ToolParser.parse(name: name, input: input.isEmpty ? content : input, output: content)
                 return ToolCallEntry(
                     id: item.toolCallID ?? "hist-\(item.index)",
                     name: name,
                     summary: parsed.summary,
-                    input: "",
+                    input: input,
                     output: content,
                     meta: parsed.meta,
                     isDone: true,
@@ -422,12 +436,26 @@ public struct ThreadView: View {
                 ToolCallRowView(entry: entry)
             }
 
+        case "system":
+            if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(content)
+                    .font(ZiranFont.meta(12))
+                    .foregroundStyle(ZiranColor.ink3)
+                    .textSelection(.enabled)
+                    .padding(.vertical, 2)
+            }
+
+        case "error":
+            errorNotice(content)
+
         default:
             VStack(alignment: .leading, spacing: 6) {
                 if let reasoning = record.reasoningByIndex[item.index] {
                     CompletedReasoningDisclosure(reasoning: reasoning)
+                } else if let r = item.reasoning, !r.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    CompletedReasoningDisclosure(reasoning: CompletedReasoning(text: r, durationSeconds: 1))
                 }
-                WuMarkdownView(text: content)
+                WuMarkdownView(text: content, baseFontSize: proseFontSize)
             }
         }
     }
@@ -481,12 +509,12 @@ public struct ThreadView: View {
         }
 
         if !record.liveAssistantText.isEmpty {
-            WuMarkdownView(text: record.liveAssistantText)
+            WuMarkdownView(text: record.liveAssistantText, baseFontSize: proseFontSize, isStreaming: true)
         } else if record.activeTurnID != nil && record.liveTools.isEmpty {
             HStack(spacing: 8) {
                 BrailleSpinnerView(color: ZiranColor.blue, size: 13)
                 Text("working…")
-                    .font(ZiranFont.serif(15, italic: true))
+                    .font(ZiranFont.prose(14, italic: true))
                     .foregroundStyle(ZiranColor.ink3)
             }
             .transition(.opacity)
@@ -500,7 +528,7 @@ public struct ThreadView: View {
             HStack(alignment: .bottom, spacing: 10) {
                 TextField("write to \(agentKind.rawValue)…", text: draftBinding, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(ZiranFont.serif(17))
+                    .font(ZiranFont.prose(proseFontSize))
                     .foregroundStyle(ZiranColor.ink)
                     .focused($composerFocused)
                     .lineLimit(1...6)
@@ -680,7 +708,7 @@ private struct ToolCallRowView: View {
                         .frame(minWidth: 52, alignment: .leading)
 
                     Text(entry.summary)
-                        .font(ZiranFont.serif(15.5, italic: !entry.isDone))
+                        .font(ZiranFont.ui(13))
                         .foregroundStyle(ZiranColor.ink2)
                         .lineLimit(1)
                         .truncationMode(.tail)

@@ -608,3 +608,119 @@ func ifRole(i int) string {
 	}
 	return "assistant"
 }
+
+// TestJCodeContentBlockHistoryAndEscapes verifies that real JCode ContentBlock arrays
+// (text, reasoning, tool_use, tool_result, system-reminder, encrypted reasoning)
+// preserve exact UTF-8 newlines, quotes, Markdown tables, and legitimate code escapes
+// without JSON-encoding wrappers or stale v1 history cache pollution.
+func TestJCodeContentBlockHistoryAndEscapes(t *testing.T) {
+	dir := t.TempDir()
+	sessDir := filepath.Join(dir, "sessions")
+	_ = os.MkdirAll(sessDir, 0o755)
+
+	codeFence := "```go\\nfmt.Println(\\\"hello\\\\nworld\\\")\\n```"
+	sessionJSON := `{
+		"id": "session_seedling_1796301162481_0ffc63ce",
+		"title": "",
+		"short_name": "seedling",
+		"status": "idle",
+		"working_dir": "/tmp/proj",
+		"messages": [
+			{
+				"role": "user",
+				"display_role": "system",
+				"content": [{"type": "text", "text": "<system-reminder>\n# Session Context\n</system-reminder>"}]
+			},
+			{
+				"role": "user",
+				"content": [{"type": "text", "text": "Merhaba! Türkçe şğıöçü ve tablo test et:\n\n\"quotes\" ve \\n kaçışları."}]
+			},
+			{
+				"role": "assistant",
+				"content": [
+					{"type": "reasoning", "text": "Checking diff and regex escapes."},
+					{"type": "open_a_i_reasoning", "id": "rs_1", "encrypted_content": "gAAAAAB_secret_blob"},
+					{"type": "text", "text": "İşte sonuç:\n\n| Key | Value |\n| :--- | ---: |\n| regex | ` + "`" + `\\d+\\n` + "`" + ` |\n\n` + codeFence + `"},
+					{"type": "tool_use", "id": "call_1", "name": "edit", "input": {"file_path": "Foo.swift", "old_string": "a", "new_string": "b"}}
+				]
+			},
+			{
+				"role": "user",
+				"content": [
+					{"type": "tool_result", "tool_use_id": "call_1", "content": "Edited Foo.swift"}
+				]
+			}
+		]
+	}`
+	_ = os.WriteFile(filepath.Join(sessDir, "session_seedling_1796301162481_0ffc63ce.json"), []byte(sessionJSON), 0o644)
+
+	drv := jcodedriver.New(jcodedriver.Config{
+		SocketPath:  filepath.Join(dir, "missing.sock"),
+		SessionsDir: sessDir,
+	})
+	ctx := context.Background()
+
+	list, err := drv.ListSessions(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("list sessions failed: %+v err=%v", list, err)
+	}
+	if strings.HasPrefix(list[0].Title, "session_") || list[0].Title == "" {
+		t.Fatalf("expected human-readable title fallback, got %q", list[0].Title)
+	}
+
+	hist, err := drv.GetHistory(ctx, "session_seedling_1796301162481_0ffc63ce", 0, 20)
+	if err != nil {
+		t.Fatalf("get history: %v", err)
+	}
+	// system-reminder filtered out -> user, assistant, tool (3 messages)
+	if len(hist.Messages) != 3 {
+		t.Fatalf("expected 3 filtered messages, got %d: %+v", len(hist.Messages), hist.Messages)
+	}
+	u := hist.Messages[0]
+	if u.Role != "user" || strings.Contains(u.Content, `"type":"text"`) {
+		t.Fatalf("user content still JSON-wrapped: %q", u.Content)
+	}
+	if !strings.Contains(u.Content, "\n\n\"quotes\" ve \\n kaçışları.") {
+		t.Fatalf("user content altered real/literal escapes: %q", u.Content)
+	}
+
+	a := hist.Messages[1]
+	if a.Role != "assistant" || a.Reasoning != "Checking diff and regex escapes." {
+		t.Fatalf("assistant reasoning mismatch: %+v", a)
+	}
+	if strings.Contains(a.Content, "gAAAAAB") || strings.Contains(a.Content, `"type"`) {
+		t.Fatalf("assistant content leaked encrypted/JSON wrapper: %q", a.Content)
+	}
+	if !strings.Contains(a.Content, "| Key | Value |\n| :--- | ---: |") {
+		t.Fatalf("markdown table newlines broken: %q", a.Content)
+	}
+	if !strings.Contains(a.Content, `fmt.Println("hello\nworld")`) {
+		t.Fatalf("code block literal \\n escape corrupted: %q", a.Content)
+	}
+
+	tl := hist.Messages[2]
+	if tl.Role != "tool" || tl.ToolName != "edit" || tl.ToolCallID != "call_1" || !strings.Contains(tl.ToolInput, `"file_path"`) || !strings.Contains(tl.ToolInput, `"Foo.swift"`) {
+		t.Fatalf("tool message metadata lost: %+v", tl)
+	}
+
+	// Verify HistoryIndex v2 migration wipes stale v1 cache files.
+	histDir := filepath.Join(dir, "hist-idx")
+	_ = os.MkdirAll(histDir, 0o755)
+	stalePath := filepath.Join(histDir, "jcode_session_seedling_1796301162481_0ffc63ce.history.jsonl")
+	_ = os.WriteFile(stalePath, []byte(`{"index":0,"role":"user","content":"[{\"type\":\"text\",\"text\":\"stale\"}]"}`+"\n"), 0o644)
+
+	idx, err := storage.OpenHistoryIndex(histDir)
+	if err != nil {
+		t.Fatalf("open history index: %v", err)
+	}
+	if err := idx.Sync("jcode:session_seedling_1796301162481_0ffc63ce", hist.Messages); err != nil {
+		t.Fatalf("sync history index: %v", err)
+	}
+	page, err := idx.Page("jcode:session_seedling_1796301162481_0ffc63ce", 0, -1, 10, 512*1024)
+	if err != nil || len(page.Items) != 3 {
+		t.Fatalf("history page after v2 migration failed: %+v err=%v", page, err)
+	}
+	if strings.Contains(page.Items[0].Content, `"type":"text"`) {
+		t.Fatalf("stale v1 history survived migration: %q", page.Items[0].Content)
+	}
+}

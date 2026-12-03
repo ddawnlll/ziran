@@ -1,359 +1,232 @@
-// WHY: Renders full Markdown (headings, lists, blockquotes, tables, rules, code blocks, inline formatting) and LaTeX math ($...$, $$...$$, \(...\), \[...\]).
-// WHAT: WuMarkdownParser (block & inline tokenizer), WuMarkdownView, WuInlineText, MathBlockCard, and CodeBlockCard.
-// WHERE: Views/MarkdownView.swift — used by ThreadView for assistant/user message rendering.
-// INVARIANTS: Zero third-party dependencies; currency ($100) stays currency; streaming partial fences/math never crash; zero red/orange tokens.
+// WHY: Renders CommonMark + GFM Markdown and LaTeX math natively using Apple's swift-markdown (cmark-gfm), HighlightSwift, and AppKit NSTextView (TextKit 2).
+// WHAT: MathPrepass, MarkdownDocumentParser, MarkdownDocumentCache, WuProseTextView, CodeBlockCard, MarkdownTableCard, MathBlockCard, and WuMarkdownView.
+// WHERE: Views/MarkdownView.swift — used by ThreadView for assistant and user messages.
+// INVARIANTS: Completed documents are cached and never reparsed on unrelated state changes; streaming updates are coalesced; zero red/orange tokens; zero WebView.
 
 import AppKit
+import HighlightSwift
+import Markdown
 import SwiftUI
 
-// MARK: - Block & Inline AST
+// MARK: - Math Prepass (protects LaTeX from cmark-gfm emphasis & backslash unescaping)
 
-public enum MarkdownBlock: Equatable, Identifiable {
-    case heading(id: Int, level: Int, text: String)
-    case paragraph(id: Int, text: String)
-    case blockquote(id: Int, text: String)
-    case listItem(id: Int, ordered: Bool, marker: String, indent: Int, text: String)
-    case code(id: Int, lang: String, code: String)
-    case mathBlock(id: Int, latex: String)
-    case table(id: Int, headers: [String], rows: [[String]])
-    case rule(id: Int)
-
-    public var id: Int {
-        switch self {
-        case .heading(let id, _, _),
-             .paragraph(let id, _),
-             .blockquote(let id, _),
-             .listItem(let id, _, _, _, _),
-             .code(let id, _, _),
-             .mathBlock(let id, _),
-             .table(let id, _, _),
-             .rule(let id):
-            return id
-        }
-    }
-}
-
-public enum InlineSpan: Equatable {
-    case text(String)
-    case math(String)
-}
-
-public enum WuMarkdownParser {
-    /// Parses Markdown + LaTeX display math (`$$...$$`, `\[...\]`) into blocks.
-    public static func parseBlocks(_ input: String) -> [MarkdownBlock] {
-        let lines = input.replacingOccurrences(of: "\r\n", with: "\n")
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .map(String.init)
-        var blocks: [MarkdownBlock] = []
-        var nextID = 0
-        var i = 0
-
-        func emit(_ block: MarkdownBlock) {
-            blocks.append(block)
-            nextID += 1
-        }
-
-        while i < lines.count {
-            let line = lines[i]
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-
-            if trimmed.isEmpty {
-                i += 1
-                continue
-            }
-
-            // 1. Fenced code block (``` or ~~~)
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                let fence = trimmed.hasPrefix("```") ? "```" : "~~~"
-                let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                var codeLines: [String] = []
-                i += 1
-                while i < lines.count {
-                    if lines[i].trimmingCharacters(in: .whitespaces).hasPrefix(fence) {
-                        i += 1
-                        break
-                    }
-                    codeLines.append(lines[i])
-                    i += 1
-                }
-                emit(.code(id: nextID, lang: lang, code: codeLines.joined(separator: "\n")))
-                continue
-            }
-
-            // 2. Display math block: $$...$$ or \[...\]
-            if trimmed.hasPrefix("$$") {
-                if let single = extractSingleLineDelimited(trimmed, open: "$$", close: "$$") {
-                    emit(.mathBlock(id: nextID, latex: single))
-                    i += 1
-                    continue
-                }
-                var mathLines: [String] = []
-                let afterOpen = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-                if !afterOpen.isEmpty { mathLines.append(afterOpen) }
-                i += 1
-                while i < lines.count {
-                    let cur = lines[i]
-                    let curTrim = cur.trimmingCharacters(in: .whitespaces)
-                    if let closeRange = curTrim.range(of: "$$", options: .backwards), curTrim.hasSuffix("$$") {
-                        let before = String(curTrim[..<closeRange.lowerBound]).trimmingCharacters(in: .whitespaces)
-                        if !before.isEmpty { mathLines.append(before) }
-                        i += 1
-                        break
-                    }
-                    mathLines.append(cur)
-                    i += 1
-                }
-                emit(.mathBlock(id: nextID, latex: mathLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)))
-                continue
-            }
-
-            if trimmed.hasPrefix("\\[") {
-                if let single = extractSingleLineDelimited(trimmed, open: "\\[", close: "\\]") {
-                    emit(.mathBlock(id: nextID, latex: single))
-                    i += 1
-                    continue
-                }
-                var mathLines: [String] = []
-                let afterOpen = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-                if !afterOpen.isEmpty { mathLines.append(afterOpen) }
-                i += 1
-                while i < lines.count {
-                    let cur = lines[i]
-                    let curTrim = cur.trimmingCharacters(in: .whitespaces)
-                    if curTrim.hasSuffix("\\]") {
-                        let before = String(curTrim.dropLast(2)).trimmingCharacters(in: .whitespaces)
-                        if !before.isEmpty { mathLines.append(before) }
-                        i += 1
-                        break
-                    }
-                    mathLines.append(cur)
-                    i += 1
-                }
-                emit(.mathBlock(id: nextID, latex: mathLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)))
-                continue
-            }
-
-            // 3. Horizontal rule
-            if isHorizontalRule(trimmed) {
-                emit(.rule(id: nextID))
-                i += 1
-                continue
-            }
-
-            // 4. ATX Heading (# .. ######)
-            if let (level, headingText) = parseHeading(trimmed) {
-                emit(.heading(id: nextID, level: level, text: headingText))
-                i += 1
-                continue
-            }
-
-            // 5. GFM Table (header row + |---|---| separator)
-            if i + 1 < lines.count,
-               trimmed.contains("|"),
-               isTableSeparator(lines[i + 1].trimmingCharacters(in: .whitespaces)) {
-                let headers = splitTableRow(trimmed)
-                i += 2
-                var rows: [[String]] = []
-                while i < lines.count {
-                    let rowTrim = lines[i].trimmingCharacters(in: .whitespaces)
-                    if rowTrim.isEmpty || !rowTrim.contains("|") { break }
-                    rows.append(splitTableRow(rowTrim))
-                    i += 1
-                }
-                emit(.table(id: nextID, headers: headers, rows: rows))
-                continue
-            }
-
-            // 6. Blockquote (> ...)
-            if trimmed.hasPrefix(">") {
-                var quoteLines: [String] = []
-                while i < lines.count {
-                    let qt = lines[i].trimmingCharacters(in: .whitespaces)
-                    if !qt.hasPrefix(">") { break }
-                    var body = String(qt.dropFirst())
-                    if body.hasPrefix(" ") { body = String(body.dropFirst()) }
-                    quoteLines.append(body)
-                    i += 1
-                }
-                emit(.blockquote(id: nextID, text: quoteLines.joined(separator: "\n")))
-                continue
-            }
-
-            // 7. Unordered or ordered list item
-            if let item = parseListItem(line) {
-                emit(.listItem(id: nextID, ordered: item.ordered, marker: item.marker, indent: item.indent, text: item.text))
-                i += 1
-                continue
-            }
-
-            // 8. Paragraph (collect contiguous non-block lines)
-            var paraLines: [String] = [line]
-            i += 1
-            while i < lines.count {
-                let next = lines[i]
-                let nt = next.trimmingCharacters(in: .whitespaces)
-                if nt.isEmpty ||
-                    nt.hasPrefix("```") || nt.hasPrefix("~~~") ||
-                    nt.hasPrefix("$$") || nt.hasPrefix("\\[") ||
-                    nt.hasPrefix(">") ||
-                    isHorizontalRule(nt) ||
-                    parseHeading(nt) != nil ||
-                    parseListItem(next) != nil {
-                    break
-                }
-                if i + 1 < lines.count && nt.contains("|") && isTableSeparator(lines[i + 1].trimmingCharacters(in: .whitespaces)) {
-                    break
-                }
-                paraLines.append(next)
-                i += 1
-            }
-            emit(.paragraph(id: nextID, text: paraLines.joined(separator: "\n")))
-        }
-
-        return blocks
+public enum MathPrepass {
+    public struct Result {
+        public let masked: String
+        public let blockMath: [String]
+        public let inlineMath: [String]
     }
 
-    /// Splits an inline string into `.text` and `.math` (`$...$` or `\(...\)`) while respecting `` `code` `` spans and currency.
-    public static func parseInlineSpans(_ input: String) -> [InlineSpan] {
-        var spans: [InlineSpan] = []
-        var buffer = ""
-        let chars = Array(input)
-        var i = 0
+    private static let blockPrefix = "ZIRANBMATH"
+    private static let inlinePrefix = "ZIRANIMATH"
+    private static let suffix = "ZEND"
 
-        func flushText() {
-            if !buffer.isEmpty {
-                spans.append(.text(buffer))
-                buffer = ""
-            }
-        }
+    public static func blockToken(_ index: Int) -> String { "\(blockPrefix)\(index)\(suffix)" }
+    public static func inlineToken(_ index: Int) -> String { "\(inlinePrefix)\(index)\(suffix)" }
+
+    /// Extracts `$$...$$`, `\[...\]`, `$...$`, and `\(...\)` outside code fences and inline code spans.
+    public static func extractAndMask(_ input: String) -> Result {
+        let normalized = input.replacingOccurrences(of: "\r\n", with: "\n")
+        let chars = Array(normalized)
+        var out = ""
+        out.reserveCapacity(chars.count)
+        var blockMath: [String] = []
+        var inlineMath: [String] = []
+
+        var i = 0
+        var atLineStart = true
+        var activeFenceChar: Character?
+        var activeFenceLen = 0
 
         while i < chars.count {
-            // Preserve inline code spans verbatim so `$HOME` or `$x$` inside backticks stays literal.
-            if chars[i] == "`" {
-                var j = i + 1
-                while j < chars.count && chars[j] != "`" { j += 1 }
-                if j < chars.count {
-                    buffer.append(contentsOf: chars[i...j])
-                    i = j + 1
-                    continue
+            let ch = chars[i]
+
+            // Track fenced code blocks (``` or ~~~) at start of line (up to 3 leading spaces).
+            if atLineStart {
+                var spaces = 0
+                while i + spaces < chars.count && chars[i + spaces] == " " && spaces < 4 {
+                    spaces += 1
+                }
+                if spaces < 4, i + spaces < chars.count {
+                    let fc = chars[i + spaces]
+                    if fc == "`" || fc == "~" {
+                        var run = 0
+                        while i + spaces + run < chars.count && chars[i + spaces + run] == fc {
+                            run += 1
+                        }
+                        if run >= 3 {
+                            if activeFenceChar == nil {
+                                activeFenceChar = fc
+                                activeFenceLen = run
+                            } else if activeFenceChar == fc && run >= activeFenceLen {
+                                // Closing fence only if rest of line is whitespace.
+                                var k = i + spaces + run
+                                var onlyWS = true
+                                while k < chars.count && chars[k] != "\n" {
+                                    if !chars[k].isWhitespace { onlyWS = false; break }
+                                    k += 1
+                                }
+                                if onlyWS {
+                                    activeFenceChar = nil
+                                    activeFenceLen = 0
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            // Escaped dollar `\$`
-            if chars[i] == "\\" && i + 1 < chars.count && chars[i + 1] == "$" {
-                buffer.append("\\$")
+            if activeFenceChar != nil {
+                out.append(ch)
+                atLineStart = (ch == "\n")
+                i += 1
+                continue
+            }
+
+            // Inline code spans: preserve verbatim.
+            if ch == "`" {
+                var tickCount = 0
+                while i + tickCount < chars.count && chars[i + tickCount] == "`" {
+                    tickCount += 1
+                }
+                if let closeIdx = findClosingBackticks(chars, from: i + tickCount, count: tickCount) {
+                    out.append(contentsOf: chars[i..<(closeIdx + tickCount)])
+                    atLineStart = false
+                    i = closeIdx + tickCount
+                    continue
+                }
+                out.append(contentsOf: chars[i..<(i + tickCount)])
+                atLineStart = false
+                i += tickCount
+                continue
+            }
+
+            // Escaped dollar `\$` stays escaped for cmark-gfm to unescape to `$`.
+            if ch == "\\" && i + 1 < chars.count && chars[i + 1] == "$" {
+                out.append("\\$")
+                atLineStart = false
                 i += 2
                 continue
             }
 
-            // Inline \( ... \)
-            if chars[i] == "\\" && i + 1 < chars.count && chars[i + 1] == "(" {
-                if let end = findClosingParenMath(chars, from: i + 2) {
-                    let latex = String(chars[(i + 2)..<end]).trimmingCharacters(in: .whitespaces)
+            // Display math: `$$ ... $$`
+            if ch == "$" && i + 1 < chars.count && chars[i + 1] == "$" {
+                let searchStart = i + 2
+                if let closeIdx = findClosingPair(chars, from: searchStart, a: "$", b: "$") {
+                    let latex = String(chars[searchStart..<closeIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let idx = blockMath.count
+                    blockMath.append(latex)
+                    out.append("\n\n\(blockToken(idx))\n\n")
+                    atLineStart = true
+                    i = closeIdx + 2
+                    continue
+                } else if atLineStart {
+                    // Unclosed display math during streaming: treat rest of input as math block.
+                    let latex = String(chars[searchStart..<chars.count]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let idx = blockMath.count
+                    blockMath.append(latex)
+                    out.append("\n\n\(blockToken(idx))\n\n")
+                    break
+                }
+            }
+
+            // Display math: `\[ ... \]`
+            if ch == "\\" && i + 1 < chars.count && chars[i + 1] == "[" {
+                let searchStart = i + 2
+                if let closeIdx = findClosingPair(chars, from: searchStart, a: "\\", b: "]") {
+                    let latex = String(chars[searchStart..<closeIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let idx = blockMath.count
+                    blockMath.append(latex)
+                    out.append("\n\n\(blockToken(idx))\n\n")
+                    atLineStart = true
+                    i = closeIdx + 2
+                    continue
+                } else if atLineStart {
+                    let latex = String(chars[searchStart..<chars.count]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let idx = blockMath.count
+                    blockMath.append(latex)
+                    out.append("\n\n\(blockToken(idx))\n\n")
+                    break
+                }
+            }
+
+            // Inline math: `\( ... \)`
+            if ch == "\\" && i + 1 < chars.count && chars[i + 1] == "(" {
+                if let closeIdx = findClosingPairSameParagraph(chars, from: i + 2, a: "\\", b: ")") {
+                    let latex = String(chars[(i + 2)..<closeIdx]).trimmingCharacters(in: .whitespaces)
                     if !latex.isEmpty {
-                        flushText()
-                        spans.append(.math(latex))
-                        i = end + 2
+                        let idx = inlineMath.count
+                        inlineMath.append(latex)
+                        out.append(inlineToken(idx))
+                        atLineStart = false
+                        i = closeIdx + 2
                         continue
                     }
                 }
             }
 
-            // Inline $ ... $ (ignore $$)
-            if chars[i] == "$" && !(i + 1 < chars.count && chars[i + 1] == "$") {
-                if let end = findClosingDollarMath(chars, from: i + 1) {
-                    let latex = String(chars[(i + 1)..<end]).trimmingCharacters(in: .whitespaces)
+            // Inline math: `$ ... $` (respecting currency like `$100` or `$25.50`)
+            if ch == "$" && !(i + 1 < chars.count && chars[i + 1] == "$") {
+                if let closeIdx = findClosingInlineDollar(chars, from: i + 1) {
+                    let latex = String(chars[(i + 1)..<closeIdx]).trimmingCharacters(in: .whitespaces)
                     if !latex.isEmpty && !looksLikeCurrency(latex) {
-                        flushText()
-                        spans.append(.math(latex))
-                        i = end + 1
+                        let idx = inlineMath.count
+                        inlineMath.append(latex)
+                        out.append(inlineToken(idx))
+                        atLineStart = false
+                        i = closeIdx + 1
                         continue
                     }
                 }
             }
 
-            buffer.append(chars[i])
+            out.append(ch)
+            atLineStart = (ch == "\n")
             i += 1
         }
-        flushText()
-        return spans
+
+        return Result(masked: out, blockMath: blockMath, inlineMath: inlineMath)
     }
 
-    private static func extractSingleLineDelimited(_ trimmed: String, open: String, close: String) -> String? {
-        guard trimmed.hasPrefix(open), trimmed.count > open.count + close.count, trimmed.hasSuffix(close) else {
-            return nil
-        }
-        let start = trimmed.index(trimmed.startIndex, offsetBy: open.count)
-        let end = trimmed.index(trimmed.endIndex, offsetBy: -close.count)
-        return String(trimmed[start..<end]).trimmingCharacters(in: .whitespaces)
-    }
-
-    private static func isHorizontalRule(_ trimmed: String) -> Bool {
-        let stripped = trimmed.replacingOccurrences(of: " ", with: "")
-        guard stripped.count >= 3 else { return false }
-        return stripped.allSatisfy { $0 == "-" } || stripped.allSatisfy { $0 == "*" } || stripped.allSatisfy { $0 == "_" }
-    }
-
-    private static func parseHeading(_ trimmed: String) -> (Int, String)? {
-        var level = 0
-        for ch in trimmed {
-            if ch == "#" { level += 1 } else { break }
-        }
-        guard (1...6).contains(level), trimmed.count > level else { return nil }
-        let idx = trimmed.index(trimmed.startIndex, offsetBy: level)
-        guard trimmed[idx] == " " else { return nil }
-        let title = String(trimmed[trimmed.index(after: idx)...]).trimmingCharacters(in: .whitespaces)
-        return title.isEmpty ? nil : (level, title)
-    }
-
-    private static func parseListItem(_ line: String) -> (ordered: Bool, marker: String, indent: Int, text: String)? {
-        let leadingSpaces = line.prefix { $0 == " " || $0 == "\t" }.count
-        let trimmed = String(line.dropFirst(leadingSpaces))
-        if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
-            return (false, "·", min(leadingSpaces / 2, 4), String(trimmed.dropFirst(2)))
-        }
-        var digits = ""
-        for ch in trimmed {
-            if ch.isNumber { digits.append(ch) } else { break }
-        }
-        if !digits.isEmpty {
-            let rest = trimmed.dropFirst(digits.count)
-            if rest.hasPrefix(". ") || rest.hasPrefix(") ") {
-                return (true, "\(digits).", min(leadingSpaces / 2, 4), String(rest.dropFirst(2)))
-            }
-        }
-        return nil
-    }
-
-    private static func isTableSeparator(_ trimmed: String) -> Bool {
-        guard trimmed.contains("|") && trimmed.contains("-") else { return false }
-        let cells = splitTableRow(trimmed)
-        guard !cells.isEmpty else { return false }
-        return cells.allSatisfy { cell in
-            let s = cell.trimmingCharacters(in: .whitespaces)
-            return !s.isEmpty && s.allSatisfy { $0 == "-" || $0 == ":" }
-        }
-    }
-
-    private static func splitTableRow(_ trimmed: String) -> [String] {
-        var raw = trimmed
-        if raw.hasPrefix("|") { raw = String(raw.dropFirst()) }
-        if raw.hasSuffix("|") { raw = String(raw.dropLast()) }
-        return raw.split(separator: "|", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-    }
-
-    private static func findClosingParenMath(_ chars: [Character], from start: Int) -> Int? {
+    private static func findClosingBackticks(_ chars: [Character], from start: Int, count: Int) -> Int? {
         var j = start
-        while j + 1 < chars.count {
-            if chars[j] == "\\" && chars[j + 1] == ")" { return j }
-            if chars[j] == "\n" { return nil }
+        while j < chars.count {
+            if chars[j] == "`" {
+                var run = 0
+                while j + run < chars.count && chars[j + run] == "`" { run += 1 }
+                if run == count { return j }
+                j += run
+                continue
+            }
             j += 1
         }
         return nil
     }
 
-    private static func findClosingDollarMath(_ chars: [Character], from start: Int) -> Int? {
+    private static func findClosingPair(_ chars: [Character], from start: Int, a: Character, b: Character) -> Int? {
+        var j = start
+        while j + 1 < chars.count {
+            if chars[j] == "\\" && a != "\\" {
+                j += 2
+                continue
+            }
+            if chars[j] == a && chars[j + 1] == b { return j }
+            j += 1
+        }
+        return nil
+    }
+
+    private static func findClosingPairSameParagraph(_ chars: [Character], from start: Int, a: Character, b: Character) -> Int? {
+        var j = start
+        while j + 1 < chars.count {
+            if chars[j] == "\n" { return nil }
+            if chars[j] == a && chars[j + 1] == b { return j }
+            j += 1
+        }
+        return nil
+    }
+
+    private static func findClosingInlineDollar(_ chars: [Character], from start: Int) -> Int? {
         guard start < chars.count, !chars[start].isWhitespace else { return nil }
         var j = start
         while j < chars.count {
@@ -374,7 +247,544 @@ public enum WuMarkdownParser {
     private static func looksLikeCurrency(_ content: String) -> Bool {
         content.allSatisfy { $0.isNumber || $0 == "." || $0 == "," }
     }
+
+    static func parseBlockIndex(_ trimmed: String) -> Int? {
+        guard trimmed.hasPrefix(blockPrefix), trimmed.hasSuffix(suffix) else { return nil }
+        let start = trimmed.index(trimmed.startIndex, offsetBy: blockPrefix.count)
+        let end = trimmed.index(trimmed.endIndex, offsetBy: -suffix.count)
+        guard start < end else { return nil }
+        return Int(trimmed[start..<end])
+    }
+
+    /// Splits a string on `ZIRANIMATH<n>ZEND` tokens.
+    static func splitInlineTokens(_ text: String) -> [(isMath: Bool, value: String, mathIndex: Int)] {
+        guard text.contains(inlinePrefix) else {
+            return [(false, text, -1)]
+        }
+        var result: [(Bool, String, Int)] = []
+        var searchStart = text.startIndex
+        while searchStart < text.endIndex {
+            guard let pRange = text.range(of: inlinePrefix, range: searchStart..<text.endIndex),
+                  let sRange = text.range(of: suffix, range: pRange.upperBound..<text.endIndex),
+                  let idx = Int(text[pRange.upperBound..<sRange.lowerBound]) else {
+                let tail = String(text[searchStart..<text.endIndex])
+                if !tail.isEmpty { result.append((false, tail, -1)) }
+                break
+            }
+            if searchStart < pRange.lowerBound {
+                result.append((false, String(text[searchStart..<pRange.lowerBound]), -1))
+            }
+            result.append((true, "", idx))
+            searchStart = sRange.upperBound
+        }
+        return result
+    }
 }
+
+// MARK: - Semantic Document Model & swift-markdown Builder
+
+public enum SemanticBlock: Identifiable {
+    case prose(id: Int, attributed: NSAttributedString)
+    case code(id: Int, lang: String, code: String)
+    case mathBlock(id: Int, latex: String)
+    case table(id: Int, alignments: [Markdown.Table.ColumnAlignment?], headers: [NSAttributedString], rows: [[NSAttributedString]])
+    case rule(id: Int)
+
+    public var id: Int {
+        switch self {
+        case .prose(let id, _),
+             .code(let id, _, _),
+             .mathBlock(let id, _),
+             .table(let id, _, _, _),
+             .rule(let id):
+            return id
+        }
+    }
+}
+
+public struct ParsedMarkdownDocument {
+    public let blocks: [SemanticBlock]
+}
+
+private let quoteDepthKey = NSAttributedString.Key("ZiranQuoteDepth")
+
+public enum MarkdownDocumentParser {
+    public static func parse(_ source: String, baseFontSize: CGFloat = 15.5) -> ParsedMarkdownDocument {
+        guard !source.isEmpty else {
+            return ParsedMarkdownDocument(blocks: [])
+        }
+        let prepass = MathPrepass.extractAndMask(source)
+        let doc = Document(parsing: prepass.masked)
+        var builder = DocumentBuilder(
+            baseFontSize: baseFontSize,
+            blockMath: prepass.blockMath,
+            inlineMath: prepass.inlineMath
+        )
+        builder.visit(doc)
+        return ParsedMarkdownDocument(blocks: builder.finish())
+    }
+}
+
+private struct DocumentBuilder {
+    let baseFontSize: CGFloat
+    let blockMath: [String]
+    let inlineMath: [String]
+
+    private var blocks: [SemanticBlock] = []
+    private var proseBuffer = NSMutableAttributedString()
+    private var nextID = 0
+    private var quoteDepth = 0
+    private var listStack: [(ordered: Bool, nextOrdinal: Int)] = []
+
+    init(baseFontSize: CGFloat, blockMath: [String], inlineMath: [String]) {
+        self.baseFontSize = baseFontSize
+        self.blockMath = blockMath
+        self.inlineMath = inlineMath
+    }
+
+    mutating func finish() -> [SemanticBlock] {
+        flushProse()
+        return blocks
+    }
+
+    private mutating func flushProse() {
+        guard proseBuffer.length > 0 else { return }
+        // Trim trailing newline separator before emitting the prose block.
+        while proseBuffer.length > 0 && proseBuffer.string.hasSuffix("\n") {
+            proseBuffer.deleteCharacters(in: NSRange(location: proseBuffer.length - 1, length: 1))
+        }
+        if proseBuffer.length > 0 {
+            blocks.append(.prose(id: nextID, attributed: proseBuffer))
+            nextID += 1
+        }
+        proseBuffer = NSMutableAttributedString()
+    }
+
+    mutating func visit(_ markup: Markup) {
+        switch markup {
+        case let doc as Document:
+            for child in doc.children { visit(child) }
+
+        case let heading as Heading:
+            appendProseSeparatorIfNeeded()
+            let size = headingSize(for: heading.level)
+            let pStyle = makeParagraphStyle(
+                spacingBefore: heading.level <= 2 ? 8 : 4,
+                spacingAfter: 4,
+                lineSpacing: 3
+            )
+            let attr = renderInlines(
+                heading.inlineChildren,
+                fontSize: size,
+                weight: .semibold,
+                italic: false,
+                color: ZiranColor.nsInk,
+                paragraphStyle: pStyle
+            )
+            proseBuffer.append(attr)
+
+        case let para as Paragraph:
+            let plainTrimmed = para.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let mathIdx = MathPrepass.parseBlockIndex(plainTrimmed),
+               blockMath.indices.contains(mathIdx),
+               listStack.isEmpty && quoteDepth == 0 {
+                flushProse()
+                blocks.append(.mathBlock(id: nextID, latex: blockMath[mathIdx]))
+                nextID += 1
+                return
+            }
+            appendProseSeparatorIfNeeded()
+            let pStyle = makeParagraphStyle(spacingAfter: 6, lineSpacing: 4.5)
+            let attr = renderInlines(
+                para.inlineChildren,
+                fontSize: quoteDepth > 0 ? max(13, baseFontSize - 0.5) : baseFontSize,
+                weight: .regular,
+                italic: quoteDepth > 0,
+                color: quoteDepth > 0 ? ZiranColor.nsInk2 : ZiranColor.nsInk,
+                paragraphStyle: pStyle
+            )
+            proseBuffer.append(attr)
+
+        case let quote as BlockQuote:
+            quoteDepth += 1
+            for child in quote.children { visit(child) }
+            quoteDepth = max(0, quoteDepth - 1)
+
+        case let list as UnorderedList:
+            listStack.append((ordered: false, nextOrdinal: 1))
+            for child in list.children { visit(child) }
+            _ = listStack.popLast()
+
+        case let list as OrderedList:
+            listStack.append((ordered: true, nextOrdinal: Int(list.startIndex)))
+            for child in list.children { visit(child) }
+            _ = listStack.popLast()
+
+        case let item as ListItem:
+            let depth = max(0, listStack.count - 1)
+            let marker: String
+            let markerColor: NSColor
+            let isOrdered: Bool
+            if let checkbox = item.checkbox {
+                isOrdered = false
+                marker = checkbox == .checked ? "☑" : "☐"
+                markerColor = checkbox == .checked ? ZiranColor.nsSeal : ZiranColor.nsInk3
+            } else if let top = listStack.last, top.ordered {
+                isOrdered = true
+                marker = "\(top.nextOrdinal)."
+                markerColor = ZiranColor.nsInk3
+                listStack[listStack.count - 1].nextOrdinal += 1
+            } else {
+                isOrdered = false
+                marker = depth == 0 ? "•" : (depth == 1 ? "◦" : "▪")
+                markerColor = ZiranColor.nsInk3
+            }
+            renderListItem(item, depth: depth, marker: marker, markerColor: markerColor, isOrdered: isOrdered)
+
+        case let code as CodeBlock:
+            flushProse()
+            var body = code.code
+            if body.hasSuffix("\n") { body.removeLast() }
+            blocks.append(.code(id: nextID, lang: code.language ?? "", code: body))
+            nextID += 1
+
+        case let table as Markdown.Table:
+            flushProse()
+            let alignments = table.columnAlignments
+            let headers = Array(table.head.cells).map { cell in
+                renderInlines(
+                    cell.inlineChildren,
+                    fontSize: max(12.5, baseFontSize - 1.0),
+                    weight: .semibold,
+                    italic: false,
+                    color: ZiranColor.nsInk,
+                    paragraphStyle: nil
+                )
+            }
+            let rows = Array(table.body.rows).map { row in
+                Array(row.cells).map { cell in
+                    renderInlines(
+                        cell.inlineChildren,
+                        fontSize: max(12.5, baseFontSize - 1.0),
+                        weight: .regular,
+                        italic: false,
+                        color: ZiranColor.nsInk2,
+                        paragraphStyle: nil
+                    )
+                }
+            }
+            blocks.append(.table(id: nextID, alignments: alignments, headers: headers, rows: rows))
+            nextID += 1
+
+        case is ThematicBreak:
+            flushProse()
+            blocks.append(.rule(id: nextID))
+            nextID += 1
+
+        case let html as HTMLBlock:
+            appendProseSeparatorIfNeeded()
+            let pStyle = makeParagraphStyle(spacingAfter: 6, lineSpacing: 4)
+            let attr = NSAttributedString(string: html.rawHTML.trimmingCharacters(in: .whitespacesAndNewlines), attributes: [
+                .font: ZiranFont.nsMono(max(11.5, baseFontSize * 0.82)),
+                .foregroundColor: ZiranColor.nsInk3,
+                .paragraphStyle: pStyle
+            ])
+            proseBuffer.append(attr)
+
+        default:
+            for child in markup.children { visit(child) }
+        }
+    }
+
+    private mutating func renderListItem(
+        _ item: ListItem,
+        depth: Int,
+        marker: String,
+        markerColor: NSColor,
+        isOrdered: Bool
+    ) {
+        let baseIndent = CGFloat(quoteDepth) * 14.0 + CGFloat(depth) * 18.0
+        let markerWidth: CGFloat = isOrdered ? max(22, CGFloat(marker.count) * 8 + 8) : 16
+        let textIndent = baseIndent + markerWidth
+
+        var isFirstChild = true
+        for child in item.children {
+            if let para = child as? Paragraph {
+                appendProseSeparatorIfNeeded()
+                let pStyle = makeParagraphStyle(
+                    spacingAfter: 4,
+                    lineSpacing: 4,
+                    firstLineIndent: isFirstChild ? baseIndent : textIndent,
+                    headIndent: textIndent,
+                    tabLocation: textIndent
+                )
+                if isFirstChild {
+                    let markerFont = isOrdered
+                        ? ZiranFont.nsMono(max(11.5, baseFontSize * 0.80))
+                        : ZiranFont.nsProse(baseFontSize, weight: .medium)
+                    var prefixAttrs: [NSAttributedString.Key: Any] = [
+                        .font: markerFont,
+                        .foregroundColor: markerColor,
+                        .paragraphStyle: pStyle
+                    ]
+                    if quoteDepth > 0 { prefixAttrs[quoteDepthKey] = quoteDepth }
+                    proseBuffer.append(NSAttributedString(string: "\(marker)\t", attributes: prefixAttrs))
+                    isFirstChild = false
+                }
+                let bodyAttr = renderInlines(
+                    para.inlineChildren,
+                    fontSize: baseFontSize,
+                    weight: .regular,
+                    italic: quoteDepth > 0,
+                    color: quoteDepth > 0 ? ZiranColor.nsInk2 : ZiranColor.nsInk,
+                    paragraphStyle: pStyle
+                )
+                proseBuffer.append(bodyAttr)
+            } else {
+                visit(child)
+            }
+        }
+    }
+
+    private mutating func appendProseSeparatorIfNeeded() {
+        if proseBuffer.length > 0 && !proseBuffer.string.hasSuffix("\n") {
+            proseBuffer.append(NSAttributedString(string: "\n"))
+        }
+    }
+
+    private func headingSize(for level: Int) -> CGFloat {
+        switch level {
+        case 1: return baseFontSize + 6.5
+        case 2: return baseFontSize + 3.5
+        case 3: return baseFontSize + 1.5
+        default: return baseFontSize
+        }
+    }
+
+    private func makeParagraphStyle(
+        spacingBefore: CGFloat = 0,
+        spacingAfter: CGFloat = 6,
+        lineSpacing: CGFloat = 4,
+        firstLineIndent: CGFloat? = nil,
+        headIndent: CGFloat? = nil,
+        tabLocation: CGFloat? = nil
+    ) -> NSParagraphStyle {
+        let p = NSMutableParagraphStyle()
+        p.paragraphSpacingBefore = spacingBefore
+        p.paragraphSpacing = spacingAfter
+        p.lineSpacing = lineSpacing
+        let qIndent = CGFloat(quoteDepth) * 14.0
+        p.firstLineHeadIndent = firstLineIndent ?? qIndent
+        p.headIndent = headIndent ?? qIndent
+        if let tabLocation {
+            p.tabStops = [NSTextTab(textAlignment: .left, location: tabLocation)]
+        }
+        return p
+    }
+
+    private func renderInlines<S: Sequence>(
+        _ children: S,
+        fontSize: CGFloat,
+        weight: NSFont.Weight,
+        italic: Bool,
+        color: NSColor,
+        paragraphStyle: NSParagraphStyle?
+    ) -> NSAttributedString where S.Element == InlineMarkup {
+        let out = NSMutableAttributedString()
+        for child in children {
+            appendInline(
+                child,
+                into: out,
+                fontSize: fontSize,
+                weight: weight,
+                italic: italic,
+                strike: false,
+                color: color,
+                link: nil,
+                paragraphStyle: paragraphStyle
+            )
+        }
+        return out
+    }
+
+    private func appendInline(
+        _ node: Markup,
+        into out: NSMutableAttributedString,
+        fontSize: CGFloat,
+        weight: NSFont.Weight,
+        italic: Bool,
+        strike: Bool,
+        color: NSColor,
+        link: URL?,
+        paragraphStyle: NSParagraphStyle?
+    ) {
+        switch node {
+        case let text as Markdown.Text:
+            let segments = MathPrepass.splitInlineTokens(text.string)
+            for seg in segments {
+                if seg.isMath, inlineMath.indices.contains(seg.mathIndex) {
+                    let mathAttr = WuMathFormatter.nsAttributed(inlineMath[seg.mathIndex], fontSize: fontSize, color: color, paragraphStyle: paragraphStyle)
+                    out.append(mathAttr)
+                } else if !seg.value.isEmpty {
+                    var attrs: [NSAttributedString.Key: Any] = [
+                        .font: ZiranFont.nsProse(fontSize, weight: weight, italic: italic),
+                        .foregroundColor: link != nil ? ZiranColor.nsSeal : color
+                    ]
+                    if strike {
+                        attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                    }
+                    if let link {
+                        attrs[.link] = link
+                        attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                    }
+                    if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
+                    if quoteDepth > 0 { attrs[quoteDepthKey] = quoteDepth }
+                    out.append(NSAttributedString(string: seg.value, attributes: attrs))
+                }
+            }
+
+        case let code as InlineCode:
+            let codeSize = max(11.5, (fontSize * 0.82).rounded(.toNearestOrAwayFromZero))
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: ZiranFont.nsMono(codeSize, weight: weight == .semibold ? .medium : .regular),
+                .foregroundColor: link != nil ? ZiranColor.nsSeal : color,
+                .backgroundColor: ZiranColor.nsPaper2
+            ]
+            if let link { attrs[.link] = link }
+            if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
+            if quoteDepth > 0 { attrs[quoteDepthKey] = quoteDepth }
+            out.append(NSAttributedString(string: code.code, attributes: attrs))
+
+        case is SoftBreak:
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: ZiranFont.nsProse(fontSize, weight: weight, italic: italic)
+            ]
+            if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
+            out.append(NSAttributedString(string: " ", attributes: attrs))
+
+        case is LineBreak:
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: ZiranFont.nsProse(fontSize, weight: weight, italic: italic)
+            ]
+            if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
+            out.append(NSAttributedString(string: "\n", attributes: attrs))
+
+        case let strong as Strong:
+            for c in strong.inlineChildren {
+                appendInline(c, into: out, fontSize: fontSize, weight: .semibold, italic: italic, strike: strike, color: color, link: link, paragraphStyle: paragraphStyle)
+            }
+
+        case let emp as Emphasis:
+            for c in emp.inlineChildren {
+                appendInline(c, into: out, fontSize: fontSize, weight: weight, italic: true, strike: strike, color: color, link: link, paragraphStyle: paragraphStyle)
+            }
+
+        case let st as Strikethrough:
+            for c in st.inlineChildren {
+                appendInline(c, into: out, fontSize: fontSize, weight: weight, italic: italic, strike: true, color: color, link: link, paragraphStyle: paragraphStyle)
+            }
+
+        case let lnk as Markdown.Link:
+            let url = lnk.destination.flatMap { URL(string: $0) }
+            for c in lnk.inlineChildren {
+                appendInline(c, into: out, fontSize: fontSize, weight: weight, italic: italic, strike: strike, color: color, link: url, paragraphStyle: paragraphStyle)
+            }
+
+        case let img as Markdown.Image:
+            let alt = img.plainText
+            let label = alt.isEmpty ? (img.source ?? "image") : alt
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: ZiranFont.nsProse(fontSize, weight: weight, italic: true),
+                .foregroundColor: ZiranColor.nsInk3
+            ]
+            if let src = img.source, let url = URL(string: src) {
+                attrs[.link] = url
+                attrs[.foregroundColor] = ZiranColor.nsSeal
+            }
+            if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
+            out.append(NSAttributedString(string: "[\(label)]", attributes: attrs))
+
+        case let html as InlineHTML:
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: ZiranFont.nsMono(max(11.5, fontSize * 0.82)),
+                .foregroundColor: ZiranColor.nsInk3
+            ]
+            if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
+            out.append(NSAttributedString(string: html.rawHTML, attributes: attrs))
+
+        default:
+            for c in node.children {
+                appendInline(c, into: out, fontSize: fontSize, weight: weight, italic: italic, strike: strike, color: color, link: link, paragraphStyle: paragraphStyle)
+            }
+        }
+    }
+}
+
+// MARK: - Document Parse Cache (completed messages are never reparsed unnecessarily)
+
+@MainActor
+public final class MarkdownDocumentCache {
+    public static let shared = MarkdownDocumentCache()
+
+    private struct Key: Hashable {
+        let text: String
+        let fontSize: Int // stored in 0.5pt steps (Int(fontSize * 2))
+    }
+
+    private var entries: [Key: ParsedMarkdownDocument] = [:]
+    private var order: [Key] = []
+    private let maxEntries = 256
+
+    public func document(for text: String, baseFontSize: CGFloat) -> ParsedMarkdownDocument {
+        let key = Key(text: text, fontSize: Int((baseFontSize * 2).rounded()))
+        if let hit = entries[key] {
+            return hit
+        }
+        let parsed = MarkdownDocumentParser.parse(text, baseFontSize: baseFontSize)
+        entries[key] = parsed
+        order.append(key)
+        if order.count > maxEntries {
+            let evict = order.removeFirst()
+            entries.removeValue(forKey: evict)
+        }
+        return parsed
+    }
+
+    public func clear() {
+        entries.removeAll()
+        order.removeAll()
+    }
+}
+
+// MARK: - HighlightSwift Theme Cache (Wu Wei Day/Night, zero red/orange)
+
+private enum WuHighlightTheme {
+    static let day = HighlightColors.custom(
+        css: """
+        .hljs { color: #16231D; }
+        .hljs-comment, .hljs-quote { color: #56685D; font-style: italic; }
+        .hljs-keyword, .hljs-selector-tag, .hljs-subst, .hljs-type, .hljs-built_in { color: #2E4374; font-weight: 500; }
+        .hljs-string, .hljs-doctag, .hljs-regexp, .hljs-addition { color: #2F6B4E; }
+        .hljs-number, .hljs-literal, .hljs-variable, .hljs-template-variable, .hljs-attr { color: #34677A; }
+        .hljs-title, .hljs-section, .hljs-name, .hljs-selector-id, .hljs-selector-class { color: #2E4374; }
+        .hljs-deletion { color: #2E4374; text-decoration: line-through; }
+        """
+    )
+
+    static let night = HighlightColors.custom(
+        css: """
+        .hljs { color: #DCE8DE; }
+        .hljs-comment, .hljs-quote { color: #86998C; font-style: italic; }
+        .hljs-keyword, .hljs-selector-tag, .hljs-subst, .hljs-type, .hljs-built_in { color: #93A6D9; font-weight: 500; }
+        .hljs-string, .hljs-doctag, .hljs-regexp, .hljs-addition { color: #6FA88A; }
+        .hljs-number, .hljs-literal, .hljs-variable, .hljs-template-variable, .hljs-attr { color: #7FAFBD; }
+        .hljs-title, .hljs-section, .hljs-name, .hljs-selector-id, .hljs-selector-class { color: #93A6D9; }
+        .hljs-deletion { color: #93A6D9; text-decoration: line-through; }
+        """
+    )
+}
+
+private let sharedHighlighter = Highlight()
 
 // MARK: - LaTeX Symbol & Script Formatter
 
@@ -405,9 +815,7 @@ public enum WuMathFormatter {
     public static func toPlainText(_ latex: String) -> String {
         var value = latex.trimmingCharacters(in: .whitespacesAndNewlines)
         for _ in 0..<8 {
-            let next = replaceBracedCommand(in: value, command: "\\frac", twoArgs: true) { num, den in
-                "(\(num))/(\(den))"
-            }
+            let next = replaceBracedCommand(in: value, command: "\\frac", twoArgs: true) { num, den in "(\(num))/(\(den))" }
             if next == value { break }
             value = next
         }
@@ -422,34 +830,67 @@ public enum WuMathFormatter {
         return value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    /// Renders an inline math expression as a baseline-offset `Text` run so it wraps seamlessly inside prose.
-    public static func inlineTextView(_ latex: String, fontSize: CGFloat = 15.5) -> Text {
-        var cleaned = latex.trimmingCharacters(in: .whitespacesAndNewlines)
-        for _ in 0..<6 {
-            let next = replaceBracedCommand(in: cleaned, command: "\\frac", twoArgs: true) { num, den in
-                "(\(num))/(\(den))"
+    /// Formats inline LaTeX into an NSAttributedString for continuous selection inside WuProseTextView.
+    public static func nsAttributed(
+        _ latex: String,
+        fontSize: CGFloat,
+        color: NSColor,
+        paragraphStyle: NSParagraphStyle?
+    ) -> NSAttributedString {
+        let cleaned = cleanInlineLatex(latex)
+        let chars = Array(cleaned)
+        let out = NSMutableAttributedString()
+        var buf = ""
+        var i = 0
+
+        func flushBase() {
+            guard !buf.isEmpty else { return }
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: ZiranFont.nsEditorial(fontSize + 0.5, weight: .regular, italic: true),
+                .foregroundColor: color
+            ]
+            if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
+            out.append(NSAttributedString(string: buf, attributes: attrs))
+            buf = ""
+        }
+
+        while i < chars.count {
+            let ch = chars[i]
+            if (ch == "^" || ch == "_") && i + 1 < chars.count {
+                let isSup = (ch == "^")
+                let (script, nextIdx) = readScriptArg(chars, from: i + 1)
+                if !script.isEmpty {
+                    flushBase()
+                    let cleanScript = script.replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: "")
+                    var attrs: [NSAttributedString.Key: Any] = [
+                        .font: ZiranFont.nsEditorial(max(10, fontSize * 0.72), weight: .regular, italic: true),
+                        .foregroundColor: color,
+                        .baselineOffset: isSup ? fontSize * 0.34 : -fontSize * 0.22
+                    ]
+                    if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
+                    out.append(NSAttributedString(string: cleanScript, attributes: attrs))
+                    i = nextIdx
+                    continue
+                }
             }
-            if next == cleaned { break }
-            cleaned = next
+            if ch != "{" && ch != "}" { buf.append(ch) }
+            i += 1
         }
-        cleaned = replaceBracedCommand(in: cleaned, command: "\\sqrt", twoArgs: false) { inner, _ in "√(\(inner))" }
-        for cmd in ["\\text", "\\mathrm", "\\mathbf", "\\mathit", "\\mathbb", "\\operatorname"] {
-            cleaned = replaceBracedCommand(in: cleaned, command: cmd, twoArgs: false) { inner, _ in inner }
-        }
-        cleaned = replaceLaTeXCommands(in: cleaned)
-        return scriptedText(cleaned, fontSize: fontSize)
+        flushBase()
+        return out
     }
 
-    /// Parses `^{...}`, `^c`, `_{...}`, `_c` into baseline-offset `Text` spans.
-    fileprivate static func scriptedText(_ input: String, fontSize: CGFloat) -> Text {
-        let chars = Array(input)
-        var result = Text("")
+    /// Renders an inline math expression as a SwiftUI `Text` run (used inside display MathBlockCard).
+    public static func inlineTextView(_ latex: String, fontSize: CGFloat = 15.5) -> SwiftUI.Text {
+        let cleaned = cleanInlineLatex(latex)
+        let chars = Array(cleaned)
+        var result = SwiftUI.Text("")
         var buf = ""
         var i = 0
 
         func flushBase() {
             if !buf.isEmpty {
-                result = result + Text(buf)
+                result = result + SwiftUI.Text(buf)
                     .font(ZiranFont.serif(fontSize, italic: true))
                     .foregroundColor(ZiranColor.ink)
                 buf = ""
@@ -464,7 +905,7 @@ public enum WuMathFormatter {
                 if !script.isEmpty {
                     flushBase()
                     let cleanScript = script.replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: "")
-                    result = result + Text(cleanScript)
+                    result = result + SwiftUI.Text(cleanScript)
                         .font(ZiranFont.serif(max(10, fontSize * 0.72), italic: true))
                         .foregroundColor(ZiranColor.ink)
                         .baselineOffset(isSup ? fontSize * 0.34 : -fontSize * 0.22)
@@ -472,13 +913,25 @@ public enum WuMathFormatter {
                     continue
                 }
             }
-            if ch != "{" && ch != "}" {
-                buf.append(ch)
-            }
+            if ch != "{" && ch != "}" { buf.append(ch) }
             i += 1
         }
         flushBase()
         return result
+    }
+
+    private static func cleanInlineLatex(_ latex: String) -> String {
+        var cleaned = latex.trimmingCharacters(in: .whitespacesAndNewlines)
+        for _ in 0..<6 {
+            let next = replaceBracedCommand(in: cleaned, command: "\\frac", twoArgs: true) { num, den in "(\(num))/(\(den))" }
+            if next == cleaned { break }
+            cleaned = next
+        }
+        cleaned = replaceBracedCommand(in: cleaned, command: "\\sqrt", twoArgs: false) { inner, _ in "√(\(inner))" }
+        for cmd in ["\\text", "\\mathrm", "\\mathbf", "\\mathit", "\\mathbb", "\\operatorname"] {
+            cleaned = replaceBracedCommand(in: cleaned, command: cmd, twoArgs: false) { inner, _ in inner }
+        }
+        return replaceLaTeXCommands(in: cleaned)
     }
 
     private static func readScriptArg(_ chars: [Character], from start: Int) -> (String, Int) {
@@ -490,9 +943,7 @@ public enum WuMathFormatter {
                 if chars[j] == "{" { depth += 1 }
                 else if chars[j] == "}" {
                     depth -= 1
-                    if depth == 0 {
-                        return (String(chars[(start + 1)..<j]), j + 1)
-                    }
+                    if depth == 0 { return (String(chars[(start + 1)..<j]), j + 1) }
                 }
                 j += 1
             }
@@ -507,10 +958,8 @@ public enum WuMathFormatter {
         let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
         var out = text
         for m in matches.reversed() {
-            let fullRange = m.range
-            let nameRange = m.range(at: 1)
-            let name = ns.substring(with: nameRange)
-            if let sym = symbols[name], let swiftRange = Range(fullRange, in: out) {
+            let name = ns.substring(with: m.range(at: 1))
+            if let sym = symbols[name], let swiftRange = Range(m.range, in: out) {
                 out.replaceSubrange(swiftRange, with: sym)
             }
         }
@@ -551,8 +1000,7 @@ public enum WuMathFormatter {
             else if ch == "}" {
                 depth -= 1
                 if depth == 0 {
-                    let innerStart = text.index(after: start)
-                    return (String(text[innerStart..<i]), text.index(after: i))
+                    return (String(text[text.index(after: start)..<i]), text.index(after: i))
                 }
             }
             i = text.index(after: i)
@@ -561,57 +1009,41 @@ public enum WuMathFormatter {
     }
 }
 
-// MARK: - SwiftUI Markdown & Math Views
+// MARK: - SwiftUI Document View (Coalesces Streaming, Caches Completed)
 
-/// Renders full Markdown + LaTeX math in EB Garamond & JetBrains Mono with paper-and-ink styling.
+/// Renders full Markdown + LaTeX math natively with multi-paragraph selection and cached parsing.
 public struct WuMarkdownView: View {
     public let text: String
     public var baseFontSize: CGFloat
+    public var isStreaming: Bool
 
-    public init(text: String, baseFontSize: CGFloat = 16.5) {
+    @State private var renderedText: String
+    @State private var coalesceTask: Task<Void, Never>?
+
+    public init(text: String, baseFontSize: CGFloat = 15.5, isStreaming: Bool = false) {
         self.text = text
         self.baseFontSize = baseFontSize
+        self.isStreaming = isStreaming
+        self._renderedText = State(initialValue: text)
     }
 
     public var body: some View {
-        let blocks = WuMarkdownParser.parseBlocks(text)
+        let activeText = isStreaming ? renderedText : text
+        let doc = MarkdownDocumentCache.shared.document(for: activeText, baseFontSize: baseFontSize)
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(blocks) { block in
+            ForEach(doc.blocks) { block in
                 switch block {
-                case .heading(_, let level, let headingText):
-                    WuInlineText(text: headingText, fontSize: headingFontSize(level), weight: .medium)
-                        .padding(.top, level <= 2 ? 6 : 3)
-
-                case .paragraph(_, let paraText):
-                    WuInlineText(text: paraText, fontSize: baseFontSize)
-
-                case .blockquote(_, let quoteText):
-                    HStack(alignment: .top, spacing: 12) {
-                        Rectangle()
-                            .fill(ZiranColor.seal.opacity(0.45))
-                            .frame(width: 2)
-                        WuInlineText(text: quoteText, fontSize: baseFontSize - 0.5, italic: true, color: ZiranColor.ink2)
-                    }
-                    .padding(.vertical, 2)
-
-                case .listItem(_, let ordered, let marker, let indent, let itemText):
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(marker)
-                            .font(ordered ? ZiranFont.mono(12) : ZiranFont.serif(baseFontSize, weight: .medium))
-                            .foregroundStyle(ZiranColor.ink3)
-                            .frame(minWidth: ordered ? 20 : 12, alignment: .trailing)
-                        WuInlineText(text: itemText, fontSize: baseFontSize)
-                    }
-                    .padding(.leading, CGFloat(indent) * 16)
+                case .prose(_, let attributed):
+                    WuProseTextView(attributedString: attributed)
 
                 case .code(_, let lang, let code):
-                    CodeBlockCard(lang: lang, code: code)
+                    CodeBlockCard(lang: lang, code: code, fontSize: max(11.5, baseFontSize * 0.80))
 
                 case .mathBlock(_, let latex):
                     MathBlockCard(latex: latex)
 
-                case .table(_, let headers, let rows):
-                    MarkdownTableCard(headers: headers, rows: rows)
+                case .table(_, let alignments, let headers, let rows):
+                    MarkdownTableCard(alignments: alignments, headers: headers, rows: rows)
 
                 case .rule:
                     Rectangle()
@@ -621,81 +1053,183 @@ public struct WuMarkdownView: View {
                 }
             }
         }
-    }
-
-    private func headingFontSize(_ level: Int) -> CGFloat {
-        switch level {
-        case 1: return 23
-        case 2: return 19.5
-        case 3: return 17.5
-        default: return 16
-        }
-    }
-}
-
-/// Renders inline Markdown (`**bold**`, `*italic*`, `` `code` ``, links) mixed with inline LaTeX math (`$...$`, `\(...\)`).
-public struct WuInlineText: View {
-    public let text: String
-    public var fontSize: CGFloat
-    public var weight: Font.Weight
-    public var italic: Bool
-    public var color: Color
-
-    public init(
-        text: String,
-        fontSize: CGFloat = 16.5,
-        weight: Font.Weight = .regular,
-        italic: Bool = false,
-        color: Color = ZiranColor.ink
-    ) {
-        self.text = text
-        self.fontSize = fontSize
-        self.weight = weight
-        self.italic = italic
-        self.color = color
-    }
-
-    public var body: some View {
-        let spans = WuMarkdownParser.parseInlineSpans(text)
-        let combined = spans.reduce(Text("")) { acc, span in
-            switch span {
-            case .text(let chunk):
-                return acc + styledMarkdownText(chunk)
-            case .math(let latex):
-                return acc + WuMathFormatter.inlineTextView(latex, fontSize: fontSize)
+        .onChange(of: text) { _, newValue in
+            guard isStreaming else {
+                renderedText = newValue
+                return
+            }
+            if coalesceTask == nil {
+                coalesceTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(60))
+                    coalesceTask = nil
+                    renderedText = text
+                }
             }
         }
-        combined
-            .lineSpacing(5)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
-            .tint(ZiranColor.seal)
-    }
-
-    private func styledMarkdownText(_ chunk: String) -> Text {
-        if let attr = try? AttributedString(
-            markdown: chunk,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            return Text(attr)
-                .font(ZiranFont.serif(fontSize, weight: weight, italic: italic))
-                .foregroundColor(color)
+        .onChange(of: isStreaming) { _, streaming in
+            if !streaming {
+                coalesceTask?.cancel()
+                coalesceTask = nil
+                renderedText = text
+            }
         }
-        return Text(chunk)
-            .font(ZiranFont.serif(fontSize, weight: weight, italic: italic))
-            .foregroundColor(color)
     }
 }
 
-/// Code block card with horizontal scrolling and brief "copied" feedback.
+// MARK: - AppKit TextKit 2 Native Prose Renderer (multi-paragraph selection, links, blockquotes)
+
+private struct WuProseTextView: NSViewRepresentable {
+    let attributedString: NSAttributedString
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> ProseNSTextView {
+        let tv = ProseNSTextView()
+        tv.delegate = context.coordinator
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.drawsBackground = false
+        tv.isRichText = true
+        tv.importsGraphics = false
+        tv.allowsUndo = false
+        tv.isAutomaticLinkDetectionEnabled = false
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.textContainerInset = .zero
+        tv.textContainer?.lineFragmentPadding = 0
+        tv.textContainer?.widthTracksTextView = false
+        tv.isVerticallyResizable = false
+        tv.isHorizontallyResizable = false
+        tv.linkTextAttributes = [
+            .foregroundColor: ZiranColor.nsSeal,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .cursor: NSCursor.pointingHand
+        ]
+        tv.textStorage?.setAttributedString(attributedString)
+        return tv
+    }
+
+    func updateNSView(_ nsView: ProseNSTextView, context: Context) {
+        if !nsView.attributedString().isEqual(attributedString) {
+            nsView.textStorage?.setAttributedString(attributedString)
+            nsView.invalidateIntrinsicContentSize()
+            nsView.needsLayout = true
+            nsView.updateBlockquoteBars()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ProseNSTextView, context: Context) -> CGSize? {
+        let width = max(40, proposal.width ?? 680)
+        return nsView.measureSize(forWidth: width)
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            if let url = link as? URL {
+                NSWorkspace.shared.open(url)
+                return true
+            }
+            if let str = link as? String, let url = URL(string: str) {
+                NSWorkspace.shared.open(url)
+                return true
+            }
+            return false
+        }
+    }
+}
+
+private final class ProseNSTextView: NSTextView {
+    private var quoteBarLayers: [CALayer] = []
+
+    override func scrollWheel(with event: NSEvent) {
+        nextResponder?.scrollWheel(with: event)
+    }
+
+    func measureSize(forWidth width: CGFloat) -> CGSize {
+        guard let tc = textContainer else { return CGSize(width: width, height: 1) }
+        tc.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        if let tlm = textLayoutManager {
+            tlm.ensureLayout(for: tlm.documentRange)
+            let bounds = tlm.usageBoundsForTextContainer
+            return CGSize(width: width, height: max(1, ceil(bounds.height)))
+        }
+        if let lm = layoutManager {
+            lm.ensureLayout(for: tc)
+            let used = lm.usedRect(for: tc)
+            return CGSize(width: width, height: max(1, ceil(used.height)))
+        }
+        return CGSize(width: width, height: 20)
+    }
+
+    override func layout() {
+        super.layout()
+        updateBlockquoteBars()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        let barColor = ZiranColor.nsSeal.withAlphaComponent(0.45).cgColor
+        for layer in quoteBarLayers {
+            layer.backgroundColor = barColor
+        }
+    }
+
+    func updateBlockquoteBars() {
+        quoteBarLayers.forEach { $0.removeFromSuperlayer() }
+        quoteBarLayers.removeAll()
+
+        guard let storage = textStorage, let tlm = textLayoutManager, storage.length > 0 else { return }
+        var hasQuotes = false
+        storage.enumerateAttribute(quoteDepthKey, in: NSRange(location: 0, length: storage.length)) { val, _, stop in
+            if (val as? Int ?? 0) > 0 {
+                hasQuotes = true
+                stop.pointee = true
+            }
+        }
+        guard hasQuotes else { return }
+
+        wantsLayer = true
+        let barColor = ZiranColor.nsSeal.withAlphaComponent(0.55).cgColor
+        tlm.ensureLayout(for: tlm.documentRange)
+        let docStart = tlm.documentRange.location
+        let totalH = max(bounds.height, tlm.usageBoundsForTextContainer.height)
+        let flipped = layer?.isGeometryFlipped ?? true
+        tlm.enumerateTextLayoutFragments(from: docStart, options: [.ensuresLayout]) { fragment in
+            let offset = tlm.offset(from: docStart, to: fragment.rangeInElement.location)
+            guard offset >= 0, offset < storage.length,
+                  let depth = storage.attribute(quoteDepthKey, at: offset, effectiveRange: nil) as? Int,
+                  depth > 0 else {
+                return true
+            }
+            let frame = fragment.layoutFragmentFrame
+            let y = flipped ? (frame.minY + 2) : (totalH - frame.maxY + 2)
+            for level in 0..<depth {
+                let bar = CALayer()
+                bar.backgroundColor = barColor
+                bar.frame = CGRect(x: CGFloat(level) * 14.0 + 1.0, y: y, width: 2.0, height: max(4, frame.height - 4))
+                self.layer?.addSublayer(bar)
+                self.quoteBarLayers.append(bar)
+            }
+            return true
+        }
+    }
+}
+
+// MARK: - Code Block Card (HighlightSwift + Horizontal Scroll + Copy)
+
 public struct CodeBlockCard: View {
     public let lang: String
     public let code: String
-    @State private var copied: Bool = false
+    public var fontSize: CGFloat
 
-    public init(lang: String, code: String) {
+    @State private var copied: Bool = false
+    @State private var highlighted: AttributedString?
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(lang: String, code: String, fontSize: CGFloat = 12.5) {
         self.lang = lang
         self.code = code
+        self.fontSize = fontSize
     }
 
     public var body: some View {
@@ -722,9 +1256,9 @@ public struct CodeBlockCard: View {
             .padding(.vertical, 5)
             .overlay(alignment: .bottom) { Rectangle().fill(ZiranColor.line).frame(height: 1) }
 
-            ScrollView(.horizontal) {
-                Text(code)
-                    .font(ZiranFont.mono(12))
+            ScrollView(.horizontal, showsIndicators: true) {
+                Text(highlighted ?? AttributedString(code))
+                    .font(ZiranFont.mono(fontSize))
                     .foregroundStyle(ZiranColor.ink)
                     .fixedSize(horizontal: true, vertical: false)
                     .textSelection(.enabled)
@@ -733,10 +1267,98 @@ public struct CodeBlockCard: View {
         }
         .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
+        .task(id: "\(lang):\(colorScheme == .dark ? "d" : "l"):\(code.hashValue)") {
+            guard !lang.isEmpty, code.utf8.count <= 64_000 else {
+                highlighted = nil
+                return
+            }
+            let colors = colorScheme == .dark ? WuHighlightTheme.night : WuHighlightTheme.day
+            if let attr = try? await sharedHighlighter.attributedText(code, language: lang, colors: colors) {
+                highlighted = attr
+            }
+        }
     }
 }
 
-/// Display LaTeX math block with stacked fractions, square roots, matrices, and copyable source.
+// MARK: - GFM Table Card (Shared Column Measurements via SwiftUI Grid)
+
+private struct MarkdownTableCard: View {
+    let alignments: [Markdown.Table.ColumnAlignment?]
+    let headers: [NSAttributedString]
+    let rows: [[NSAttributedString]]
+
+    var body: some View {
+        let colCount = max(headers.count, rows.map(\.count).max() ?? 0)
+        ScrollView(.horizontal, showsIndicators: true) {
+            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                GridRow {
+                    ForEach(0..<colCount, id: \.self) { col in
+                        let cellAttr = col < headers.count ? headers[col] : NSAttributedString(string: "")
+                        let align = alignment(for: col)
+                        Text(AttributedString(cellAttr))
+                            .multilineTextAlignment(textAlignment(for: col))
+                            .frame(maxWidth: 320, alignment: align)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .textSelection(.enabled)
+                            .overlay(alignment: .trailing) {
+                                if col + 1 < colCount {
+                                    Rectangle().fill(ZiranColor.line).frame(width: 1)
+                                }
+                            }
+                    }
+                }
+                .background(ZiranColor.paper2)
+
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    GridRow {
+                        ForEach(0..<colCount, id: \.self) { col in
+                            let cellAttr = col < row.count ? row[col] : NSAttributedString(string: "")
+                            let align = alignment(for: col)
+                            Text(AttributedString(cellAttr))
+                                .multilineTextAlignment(textAlignment(for: col))
+                                .frame(maxWidth: 320, alignment: align)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .textSelection(.enabled)
+                                .overlay(alignment: .top) {
+                                    Rectangle().fill(ZiranColor.line).frame(height: 1)
+                                }
+                                .overlay(alignment: .trailing) {
+                                    if col + 1 < colCount {
+                                        Rectangle().fill(ZiranColor.line).frame(width: 1)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+        }
+    }
+
+    private func alignment(for col: Int) -> Alignment {
+        guard col < alignments.count, let a = alignments[col] else { return .leading }
+        switch a {
+        case .left: return .leading
+        case .center: return .center
+        case .right: return .trailing
+        }
+    }
+
+    private func textAlignment(for col: Int) -> TextAlignment {
+        guard col < alignments.count, let a = alignments[col] else { return .leading }
+        switch a {
+        case .left: return .leading
+        case .center: return .center
+        case .right: return .trailing
+        }
+    }
+}
+
+// MARK: - Display Math Block Card
+
 public struct MathBlockCard: View {
     public let latex: String
     @State private var copied: Bool = false
@@ -900,23 +1522,23 @@ private struct MathLineView: View {
             ForEach(pieces) { piece in
                 switch piece {
                 case .text(_, let val):
-                    WuMathFormatter.inlineTextView(val, fontSize: 17)
+                    WuMathFormatter.inlineTextView(val, fontSize: 16.5)
                 case .frac(_, let num, let den):
                     VStack(spacing: 2) {
-                        WuMathFormatter.inlineTextView(num, fontSize: 14.5)
+                        WuMathFormatter.inlineTextView(num, fontSize: 14)
                         Rectangle()
                             .fill(ZiranColor.ink)
                             .frame(height: 1)
                             .frame(minWidth: 18)
-                        WuMathFormatter.inlineTextView(den, fontSize: 14.5)
+                        WuMathFormatter.inlineTextView(den, fontSize: 14)
                     }
                     .padding(.horizontal, 3)
                 case .sqrt(_, let inner):
                     HStack(alignment: .center, spacing: 1) {
                         Text("√")
-                            .font(ZiranFont.serif(17))
+                            .font(ZiranFont.serif(16.5))
                             .foregroundStyle(ZiranColor.ink)
-                        WuMathFormatter.inlineTextView(inner, fontSize: 16)
+                        WuMathFormatter.inlineTextView(inner, fontSize: 15.5)
                             .padding(.top, 2)
                             .overlay(alignment: .top) {
                                 Rectangle().fill(ZiranColor.ink).frame(height: 1)
@@ -961,48 +1583,6 @@ private struct MatrixMathView: View {
                     .font(ZiranFont.serif(CGFloat(max(24, rows.count * 20)), weight: .light))
                     .foregroundStyle(ZiranColor.ink3)
             }
-        }
-    }
-}
-
-private struct MarkdownTableCard: View {
-    let headers: [String]
-    let rows: [[String]]
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    ForEach(Array(headers.enumerated()), id: \.offset) { idx, header in
-                        WuInlineText(text: header, fontSize: 14.5, weight: .medium)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .frame(minWidth: 96, alignment: .leading)
-                        if idx + 1 < headers.count {
-                            Rectangle().fill(ZiranColor.line).frame(width: 1)
-                        }
-                    }
-                }
-                .background(ZiranColor.paper2)
-
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    Rectangle().fill(ZiranColor.line).frame(height: 1)
-                    HStack(spacing: 0) {
-                        ForEach(0..<headers.count, id: \.self) { col in
-                            let cell = col < row.count ? row[col] : ""
-                            WuInlineText(text: cell, fontSize: 14.5, color: ZiranColor.ink2)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .frame(minWidth: 96, alignment: .leading)
-                            if col + 1 < headers.count {
-                                Rectangle().fill(ZiranColor.line).frame(width: 1)
-                            }
-                        }
-                    }
-                }
-            }
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 7))
         }
     }
 }

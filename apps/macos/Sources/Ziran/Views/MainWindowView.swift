@@ -8,7 +8,6 @@ import SwiftUI
 public struct MainWindowView: View {
     @Bindable var appState: AppState
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var inspectorVisible: Bool = true
     @State private var renamingSession: SessionSummary?
     @State private var localPairError: String?
     @State private var isPairingLocal: Bool = false
@@ -16,6 +15,7 @@ public struct MainWindowView: View {
 
     public init(appState: AppState) {
         self.appState = appState
+        self._columnVisibility = State(initialValue: appState.settings.isSidebarOpen ? .all : .detailOnly)
     }
 
     private var activeScene: SceneKind {
@@ -36,10 +36,13 @@ public struct MainWindowView: View {
     public var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView(appState: appState, renamingSession: $renamingSession)
-                .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
+                .navigationSplitViewColumnWidth(min: 210, ideal: 244, max: 310)
         } detail: {
             centerContent
-                .inspector(isPresented: $inspectorVisible) {
+                .inspector(isPresented: Binding(
+                    get: { appState.settings.isInspectorOpen },
+                    set: { appState.settings.isInspectorOpen = $0 }
+                )) {
                     Group {
                         if let sid = appState.selectedSessionID, appState.selectedPlace == nil {
                             InspectorView(appState: appState, sessionID: sid)
@@ -47,8 +50,14 @@ public struct MainWindowView: View {
                             ZiranColor.side
                         }
                     }
-                    .inspectorColumnWidth(min: 220, ideal: 256, max: 310)
+                    .inspectorColumnWidth(min: 210, ideal: 248, max: 300)
                 }
+        }
+        .onChange(of: columnVisibility) { _, vis in
+            let isOpen = (vis != .detailOnly)
+            if appState.settings.isSidebarOpen != isOpen {
+                appState.settings.isSidebarOpen = isOpen
+            }
         }
         .toolbar {
             toolbarItems
@@ -62,7 +71,7 @@ public struct MainWindowView: View {
         }
         .background(ZiranColor.paper.ignoresSafeArea())
         .animation(ZiranMotion.ease(ZiranMotion.popoverDuration, reducedMotion: reduceMotion), value: appState.showGoToPalette)
-        .frame(minWidth: 900, minHeight: 620)
+        .frame(minWidth: 640, minHeight: 480)
         .preferredColorScheme(appState.settings.appearance.colorScheme)
         .modifier(WindowDragBehaviorModifier())
         .sheet(isPresented: $appState.showStartSheet) {
@@ -164,7 +173,7 @@ public struct MainWindowView: View {
     private var toolbarItems: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             Button {
-                appState.showNewThreadSheet = true
+                appState.beginNewThread()
             } label: {
                 Image(systemName: "square.and.pencil")
                     .foregroundStyle(ZiranColor.ink2)
@@ -226,14 +235,12 @@ public struct MainWindowView: View {
             .help("Go to… (⌘K)")
 
             Button {
-                withAnimation(ZiranMotion.ease(ZiranMotion.columnFoldDuration, reducedMotion: reduceMotion)) {
-                    inspectorVisible.toggle()
-                }
+                // The inspector column animates itself; wrapping it in a custom curve made both columns jump.
+                appState.settings.isInspectorOpen.toggle()
             } label: {
                 Image(systemName: "sidebar.right")
-                    .foregroundStyle(ZiranColor.ink2)
+                    .foregroundStyle(appState.settings.isInspectorOpen ? ZiranColor.seal : ZiranColor.ink2)
             }
-            .keyboardShortcut("0", modifiers: [.option, .command])
             .help("Toggle inspector (⌥⌘0)")
         }
     }

@@ -24,6 +24,9 @@ public final class AppState {
     public var showGoToPalette: Bool = false
     public var showNewThreadSheet: Bool = false
     public var showBrushPopover: Bool = false
+    public var newThreadProject: String?
+    /// Top visible message index per session when the user left it scrolled up; absent means "follow the bottom".
+    public var savedScrollIndex: [String: Int] = [:]
     public var searchQuery: String = ""
 
     // Connection & backends
@@ -388,26 +391,39 @@ public final class AppState {
         return sortSessions(filtered)
     }
 
-    /// Groups visible sessions by board state: waiting for you, working, finished, resting.
+    /// Groups visible sessions by project (`working_dir`), most recently active project first; threads without one go last.
     public var groupedSessions: [(group: String, items: [SessionSummary])] {
-        let items = visibleSessions
         var buckets: [String: [SessionSummary]] = [:]
-        let order = ["waiting for you", "working", "finished", "resting"]
-        for s in items {
-            let v = visualState(for: s)
-            let key: String
-            switch v {
-            case .waitingForYou: key = "waiting for you"
-            case .working: key = "working"
-            case .finished: key = "finished"
-            case .resting: key = "resting"
+        for s in visibleSessions { buckets[s.workingDir ?? "", default: []].append(s) }
+        let latest = buckets.mapValues { $0.map(\.updatedAtMs).max() ?? 0 }
+        return buckets.keys
+            .sorted { a, b in
+                if a.isEmpty != b.isEmpty { return b.isEmpty }
+                return latest[a]! != latest[b]! ? latest[a]! > latest[b]! : a < b
             }
-            buckets[key, default: []].append(s)
+            .map { ($0, buckets[$0]!) }
+    }
+
+    /// Distinct project directories across all loaded sessions, most recently active first.
+    public var knownProjects: [String] {
+        var latest: [String: Int64] = [:]
+        for s in sessions {
+            guard let dir = s.workingDir, !dir.isEmpty else { continue }
+            latest[dir] = max(latest[dir] ?? 0, s.updatedAtMs)
         }
-        return order.compactMap { key in
-            guard let list = buckets[key], !list.isEmpty else { return nil }
-            return (key, list)
-        }
+        return latest.keys.sorted { latest[$0]! != latest[$1]! ? latest[$0]! > latest[$1]! : $0 < $1 }
+    }
+
+    /// Short display name for a project directory ("" means no project).
+    public nonisolated static func projectName(_ dir: String) -> String {
+        dir.isEmpty ? "no project" : URL(fileURLWithPath: dir).lastPathComponent
+    }
+
+    /// Opens the new-thread sheet pre-filled with `project` (defaults to the selected thread's project, else the latest one).
+    public func beginNewThread(project: String? = nil) {
+        let current = selectedSessionID.flatMap { id in sessions.first { $0.id == id }?.workingDir }
+        newThreadProject = project ?? current ?? knownProjects.first
+        showNewThreadSheet = true
     }
 
     public func visualState(for session: SessionSummary) -> ThreadVisualState {
@@ -666,11 +682,21 @@ public final class AppState {
             if replaceExisting {
                 tr.itemsByIndex.removeAll()
                 tr.filesTouched.removeAll()
+                tr.toolsByCallID.removeAll()
+                tr.reasoningByIndex.removeAll()
+            } else {
+                for key in tr.itemsByIndex.keys where key >= page.totalCount {
+                    tr.itemsByIndex.removeValue(forKey: key)
+                }
             }
             tr.totalMessageCount = page.totalCount
             for item in page.items {
                 let isNew = tr.itemsByIndex[item.index] == nil
                 tr.itemsByIndex[item.index] = item
+                if let r = item.reasoning, !r.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   tr.reasoningByIndex[item.index] == nil {
+                    tr.reasoningByIndex[item.index] = CompletedReasoning(text: r, durationSeconds: 1)
+                }
                 if replaceExisting || isNew {
                     ingestHistoryToolInfo(item, into: &tr)
                 }
@@ -696,6 +722,13 @@ public final class AppState {
             for item in vp.items {
                 if !(item.stub ?? false) || tr.itemsByIndex[item.index] == nil {
                     tr.itemsByIndex[item.index] = item
+                    if let r = item.reasoning, !r.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       tr.reasoningByIndex[item.index] == nil {
+                        tr.reasoningByIndex[item.index] = CompletedReasoning(text: r, durationSeconds: 1)
+                    }
+                    if !(item.stub ?? false) {
+                        ingestHistoryToolInfo(item, into: &tr)
+                    }
                 }
             }
             threads[sessionID] = tr
@@ -1138,6 +1171,7 @@ public final class AppState {
                 stub: false,
                 toolCallID: completedTool.id,
                 toolName: completedTool.name,
+                toolInput: completedTool.input.isEmpty ? nil : completedTool.input,
                 timestampMs: Int64(completedTool.startedAt.timeIntervalSince1970 * 1000)
             )
             tr.totalMessageCount = max(tr.totalMessageCount, idx + 1)
@@ -1149,6 +1183,7 @@ public final class AppState {
                 index: idx,
                 role: "assistant",
                 content: tr.liveAssistantText,
+                reasoning: reasoningText.isEmpty ? nil : reasoningText,
                 preview: nil,
                 byteLen: tr.liveAssistantText.utf8.count,
                 stub: false,
@@ -1170,11 +1205,24 @@ public final class AppState {
     private func ingestHistoryToolInfo(_ item: HistoryItem, into tr: inout ThreadRecord) {
         guard item.role == "tool", let name = item.toolName else { return }
         let content = item.content ?? ""
-        let parsed = ToolParser.parse(name: name, input: content, output: content)
+        let input = item.toolInput ?? content
+        let parsed = ToolParser.parse(name: name, input: input, output: content)
+        if let callID = item.toolCallID, !callID.isEmpty, tr.toolsByCallID[callID] == nil {
+            tr.toolsByCallID[callID] = ToolCallEntry(
+                id: callID,
+                name: name,
+                summary: parsed.summary,
+                input: item.toolInput ?? "",
+                output: content,
+                meta: parsed.meta,
+                isDone: true,
+                presentation: parsed.presentation
+            )
+        }
         if let touch = parsed.fileTouch {
             upsertFileTouch(touch, into: &tr)
         }
-        if let plan = ToolParser.parsePlanSteps(name: name, input: content, output: content) {
+        if let plan = ToolParser.parsePlanSteps(name: name, input: input, output: content) {
             tr.planSteps = plan
         }
     }

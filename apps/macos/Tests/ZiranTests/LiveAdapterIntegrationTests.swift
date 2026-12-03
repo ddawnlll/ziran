@@ -689,4 +689,110 @@ final class LiveAdapterIntegrationTests: XCTestCase {
         XCTAssertFalse(tr.itemsByIndex.isEmpty)
         state.disconnect()
     }
+
+    /// Verifies JCode ContentBlock session files preserve exact Turkish UTF-8, real newlines,
+    /// legitimate code escapes, tables, reasoning, and tool inputs end-to-end over QUIC and WebSocket.
+    @MainActor
+    func testJCodeContentBlockPreservationThroughAdapterQUICAndWebSocket() async throws {
+        adapterProcess?.terminate()
+        adapterProcess?.waitUntilExit()
+        adapterProcess = nil
+
+        let jcodeHome = tempRoot.appendingPathComponent("jcode-home")
+        let jcodeSessDir = jcodeHome.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: jcodeSessDir, withIntermediateDirectories: true)
+
+        let sessionObj: [String: Any] = [
+            "id": "session_pine_1796300000000_abcd1234",
+            "title": "",
+            "short_name": "pine",
+            "status": "idle",
+            "working_dir": "/Users/hootie/src/ziran",
+            "messages": [
+                [
+                    "role": "user",
+                    "display_role": "system",
+                    "content": [["type": "text", "text": "<system-reminder>\n# Context\n</system-reminder>"]]
+                ],
+                [
+                    "role": "user",
+                    "content": [["type": "text", "text": "Türkçe şğıöçü ve \"tırnak\" testi:\n\nİkinci paragraf."]]
+                ],
+                [
+                    "role": "assistant",
+                    "content": [
+                        ["type": "reasoning", "text": "Checking table and code escapes."],
+                        ["type": "text", "text": "| Col | Val |\n| :--- | ---: |\n| regex | `\\d+\\n` |\n\n```swift\nprint(\"ok\\n\")\n```"],
+                        ["type": "tool_use", "id": "call_e1", "name": "edit", "input": ["file_path": "Sources/Foo.swift", "old_string": "a", "new_string": "b"]]
+                    ]
+                ],
+                [
+                    "role": "user",
+                    "content": [["type": "tool_result", "tool_use_id": "call_e1", "content": "Updated Foo.swift"]]
+                ]
+            ]
+        ]
+        let jsonData = try JSONSerialization.data(withJSONObject: sessionObj)
+        try jsonData.write(to: jcodeSessDir.appendingPathComponent("session_pine_1796300000000_abcd1234.json"))
+
+        let binURL = tempRoot.appendingPathComponent("ziran-adapter-v5")
+        let proc = Process()
+        proc.executableURL = binURL
+        var env = ProcessInfo.processInfo.environment
+        env["JCODE_HOME"] = jcodeHome.path
+        proc.environment = env
+        proc.arguments = [
+            "-http-addr", "127.0.0.1:\(httpPort)",
+            "-quic-addr", "127.0.0.1:\(quicPort)",
+            "-data-dir", tempRoot.appendingPathComponent("data-jc").path,
+            "-pu-repo", tempRoot.appendingPathComponent("pu-repo").path,
+            "-jcode-socket", tempRoot.appendingPathComponent("missing.sock").path,
+            "-pair-code", "test-pair-code",
+            "-name", "jc-content-test"
+        ]
+        try proc.run()
+        adapterProcess = proc
+
+        let ep = ServerEndpoint(id: "srv-jc", name: "jc", host: "127.0.0.1", httpPort: httpPort, quicPort: quicPort, isLocal: true)
+        var ready = false
+        for _ in 0..<30 {
+            if await PairingClient.probeHealth(endpoint: ep, timeout: 0.3)?.ok == true {
+                ready = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(ready)
+
+        let paired = try await PairingClient.pair(endpoint: ep, code: "test-pair-code", deviceName: "mac-jc")
+        for preferWS in [false, true] {
+            let client = AdapterClient()
+            let (_, kind) = try await client.connect(endpoint: ep, token: paired.token, preferWebSocket: preferWS)
+            XCTAssertEqual(kind, preferWS ? .webSocket : .quic)
+
+            let sessPage = try await client.sessionsPage(limit: 20)
+            let summary = try XCTUnwrap(sessPage.sessions.first(where: { $0.id == "jcode:session_pine_1796300000000_abcd1234" }))
+            XCTAssertFalse(summary.displayTitle.hasPrefix("session_"), "Expected human-readable title, got \(summary.displayTitle)")
+
+            let hist = try await client.historyPage(sessionID: summary.id, beforeIndex: 0, afterIndex: nil, limit: 20)
+            XCTAssertEqual(hist.items.count, 3)
+
+            let userContent = try XCTUnwrap(hist.items[0].content)
+            XCTAssertFalse(userContent.contains(#"\"type\":\"text\""#))
+            XCTAssertEqual(userContent, "Türkçe şğıöçü ve \"tırnak\" testi:\n\nİkinci paragraf.")
+
+            let assistantItem = hist.items[1]
+            XCTAssertEqual(assistantItem.reasoning, "Checking table and code escapes.")
+            let assistantContent = try XCTUnwrap(assistantItem.content)
+            XCTAssertTrue(assistantContent.contains("| Col | Val |\n| :--- | ---: |"))
+            XCTAssertTrue(assistantContent.contains(#"print("ok\n")"#))
+
+            let toolItem = hist.items[2]
+            XCTAssertEqual(toolItem.role, "tool")
+            XCTAssertEqual(toolItem.toolName, "edit")
+            XCTAssertTrue(toolItem.toolInput?.contains("Foo.swift") == true)
+
+            client.disconnect()
+        }
+    }
 }

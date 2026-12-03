@@ -3,6 +3,7 @@
 // WHERE: Views/Overlays.swift — presented from MainWindowView and SidebarView.
 // INVARIANTS: Keyboard navigation via @FocusState + onKeyPress; effort controls hidden when backend lacks reasoning_effort.
 
+import AppKit
 import SwiftUI
 
 // MARK: - Go To Palette (⌘K)
@@ -222,7 +223,7 @@ public struct GoToPaletteView: View {
             Task { await appState.openSession(s.id) }
         case .command(let cmd, _, _, _):
             switch cmd {
-            case .newThread: appState.showNewThreadSheet = true
+            case .newThread: appState.beginNewThread()
             case .brush: appState.showBrushPopover = true
             case .settings: openSettings()
             }
@@ -382,6 +383,16 @@ public struct NewThreadSheet: View {
     public init(appState: AppState) {
         self.appState = appState
         self._selectedBackend = State(initialValue: appState.settings.defaultBackendID)
+        self._workingDir = State(initialValue: appState.newThreadProject ?? "")
+    }
+
+    /// Lets the user pick a local folder as the project. Paths are sent as-is, so this only fits a local adapter.
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url { workingDir = url.path }
     }
 
     public var body: some View {
@@ -434,9 +445,27 @@ public struct NewThreadSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("working directory (optional)")
-                    .font(ZiranFont.serif(13, italic: true))
-                    .foregroundStyle(ZiranColor.ink3)
+                HStack {
+                    Text("project")
+                        .font(ZiranFont.serif(13, italic: true))
+                        .foregroundStyle(ZiranColor.ink3)
+                    Spacer()
+                    Menu {
+                        ForEach(appState.knownProjects, id: \.self) { dir in
+                            Button(AppState.projectName(dir)) { workingDir = dir }
+                        }
+                        if !appState.knownProjects.isEmpty { Divider() }
+                        Button("Choose folder…") { chooseFolder() }
+                        Button("No project") { workingDir = "" }
+                    } label: {
+                        Text("pick ▾")
+                            .font(ZiranFont.mono(10.5))
+                            .foregroundStyle(ZiranColor.seal)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                }
                 TextField("~/src/project", text: $workingDir)
                     .textFieldStyle(.plain)
                     .font(ZiranFont.mono(12))

@@ -1,5 +1,5 @@
 // WHY: Renders the left sidebar matching Mac-Main.dc.html (painting header, server status, places, grouped threads, bottom bar).
-// WHAT: SidebarView with 178px painting header, Places nav, grouped threads with seals & backend pills, sort/archive controls, and new-thread footer.
+// WHAT: SidebarView with 178px painting header, Places nav, threads grouped by project (with per-project new-thread +), seals & backend pills, sort/archive controls, and new-thread footer.
 // WHERE: Views/SidebarView.swift — left column of MainWindowView's NavigationSplitView.
 // INVARIANTS: Each row is at least 48pt tall with backend badge (`jcode`/`pu`) and trigram seal; footer includes Settings (⌘,) and New thread (⌘N).
 
@@ -122,7 +122,7 @@ public struct SidebarView: View {
                     .foregroundStyle(ZiranColor.ink2)
                     .frame(width: 18)
                 Text(title)
-                    .font(ZiranFont.serif(15))
+                    .font(ZiranFont.ui(13))
                     .foregroundStyle(ZiranColor.ink)
                     .lineLimit(1)
                 Spacer()
@@ -178,7 +178,7 @@ public struct SidebarView: View {
         }
     }
 
-    /// Grouped thread list matching waiting / working / finished / resting sections.
+    /// Thread list grouped by project; per-row status marks still show waiting / working / finished / resting.
     private var threadList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
@@ -202,12 +202,32 @@ public struct SidebarView: View {
                     .padding(14)
                 } else {
                     ForEach(appState.groupedSessions, id: \.group) { group in
-                        Text(group.group)
-                            .font(ZiranFont.serif(13, italic: true))
-                            .foregroundStyle(ZiranColor.ink3)
-                            .padding(.horizontal, 12)
-                            .padding(.top, 12)
-                            .padding(.bottom, 3)
+                        HStack(spacing: 6) {
+                            Text(AppState.projectName(group.group))
+                                .font(ZiranFont.serif(13, italic: true))
+                                .foregroundStyle(ZiranColor.ink3)
+                                .lineLimit(1)
+                                .help(group.group.isEmpty ? "Threads started without a working directory" : group.group)
+                            Spacer()
+                            if !group.group.isEmpty {
+                                Button {
+                                    appState.beginNewThread(project: group.group)
+                                } label: {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 11, weight: .light))
+                                        .foregroundStyle(ZiranColor.ink3)
+                                        .frame(width: 20, height: 20)
+                                        .wuHoverSurface(cornerRadius: 4)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(WuPressButtonStyle())
+                                .help("New thread in \(AppState.projectName(group.group))")
+                            }
+                        }
+                        .padding(.leading, 12)
+                        .padding(.trailing, 6)
+                        .padding(.top, 12)
+                        .padding(.bottom, 3)
 
                         ForEach(group.items) { session in
                             threadRow(session)
@@ -243,8 +263,8 @@ public struct SidebarView: View {
                 SealView(kind: kind, size: 22)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(session.title ?? session.id)
-                        .font(ZiranFont.serif(15.5))
+                    Text(session.displayTitle)
+                        .font(ZiranFont.ui(13, weight: isSelected ? .medium : .regular))
                         .foregroundStyle(ZiranColor.ink)
                         .lineLimit(1)
 
@@ -256,7 +276,7 @@ public struct SidebarView: View {
                             .overlay(RoundedRectangle(cornerRadius: 3).stroke(ZiranColor.line, lineWidth: 1))
 
                         Text(statusSummary(for: session, visual: visual))
-                            .font(ZiranFont.serif(13, italic: true))
+                            .font(ZiranFont.meta(11))
                             .foregroundStyle(ZiranColor.ink3)
                             .lineLimit(1)
                     }
@@ -273,7 +293,7 @@ public struct SidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(WuPressButtonStyle())
-        .help(session.title ?? session.id)
+        .help(session.displayTitle)
         .contextMenu {
             Button("Rename…") {
                 renamingSession = session
@@ -327,13 +347,13 @@ public struct SidebarView: View {
     private var bottomBar: some View {
         HStack(spacing: 8) {
             Button {
-                appState.showNewThreadSheet = true
+                appState.beginNewThread()
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "square.and.pencil")
                         .font(.system(size: 13, weight: .light))
                     Text("new thread")
-                        .font(ZiranFont.serif(15))
+                        .font(ZiranFont.ui(13))
                     Spacer()
                     Text("⌘N")
                         .font(ZiranFont.mono(10.5))

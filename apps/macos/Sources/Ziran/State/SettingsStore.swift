@@ -75,6 +75,19 @@ public final class SettingsStore {
     public var showArchived: Bool {
         didSet { defaults.set(showArchived, forKey: k("showArchived")) }
     }
+    public var proseFontSize: Double {
+        didSet {
+            let clamped = Self.clampFontSize(proseFontSize)
+            if proseFontSize != clamped { proseFontSize = clamped }
+            defaults.set(clamped, forKey: k("proseFontSize"))
+        }
+    }
+    public var isInspectorOpen: Bool {
+        didSet { defaults.set(isInspectorOpen, forKey: k("isInspectorOpen")) }
+    }
+    public var isSidebarOpen: Bool {
+        didSet { defaults.set(isSidebarOpen, forKey: k("isSidebarOpen")) }
+    }
     public var pushPreferences: PushPreferences {
         didSet { saveCodable(pushPreferences, key: "pushPreferences") }
     }
@@ -100,9 +113,17 @@ public final class SettingsStore {
         self.preferWebSocket = defaults.bool(forKey: keyPrefix + "preferWebSocket")
         self.sessionSort = SessionSortOrder(rawValue: defaults.string(forKey: keyPrefix + "sessionSort") ?? "") ?? .recent
         self.showArchived = defaults.bool(forKey: keyPrefix + "showArchived")
+        let storedFontSize = defaults.object(forKey: keyPrefix + "proseFontSize") as? Double ?? 15.5
+        self.proseFontSize = Self.clampFontSize(storedFontSize)
+        self.isInspectorOpen = defaults.object(forKey: keyPrefix + "isInspectorOpen") as? Bool ?? false
+        self.isSidebarOpen = defaults.object(forKey: keyPrefix + "isSidebarOpen") as? Bool ?? true
         self.pushPreferences = Self.loadCodable(PushPreferences.self, defaults: defaults, key: keyPrefix + "pushPreferences") ?? PushPreferences()
         self.sessionScenes = Self.loadCodable([String: SceneKind].self, defaults: defaults, key: keyPrefix + "sessionScenes") ?? [:]
         self.drafts = Self.loadCodable([String: String].self, defaults: defaults, key: keyPrefix + "drafts") ?? [:]
+    }
+
+    public static func clampFontSize(_ size: Double) -> Double {
+        min(20.0, max(13.0, size))
     }
 
     private func k(_ name: String) -> String { prefix + name }

@@ -200,7 +200,7 @@ public struct SidebarPaintingHeader: View {
             )
             .allowsHitTesting(false)
         }
-        .frame(height: 178)
+        .frame(height: 132)
         .clipped()
     }
 }

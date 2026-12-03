@@ -88,4 +88,61 @@ public enum ZiranFont {
         }
         return font
     }
+
+    // MARK: - Information-First Semantic Roles
+
+    /// Application UI controls, sidebar items, and inspector rows (SF Pro 13 pt default).
+    public static func ui(_ size: CGFloat = 13, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight)
+    }
+
+    /// Conversation prose (SF Pro 15–16 pt default, configurable).
+    public static func prose(_ size: CGFloat = 15.5, weight: Font.Weight = .regular, italic: Bool = false) -> Font {
+        let f = Font.system(size: size, weight: weight)
+        return italic ? f.italic() : f
+    }
+
+    /// Editorial and thread titles (EB Garamond 22–26 pt).
+    public static func editorial(_ size: CGFloat = 24, weight: Font.Weight = .medium, italic: Bool = false) -> Font {
+        serif(size, weight: weight, italic: italic, relativeTo: .title)
+    }
+
+    /// Metadata, timestamps, and secondary captions (SF Pro 11–12 pt).
+    public static func meta(_ size: CGFloat = 11.5, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight)
+    }
+
+    // MARK: - AppKit NSFont Helpers (for NSTextView / NSAttributedString)
+
+    public static func nsProse(_ size: CGFloat, weight: NSFont.Weight = .regular, italic: Bool = false) -> NSFont {
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
+        if italic {
+            return NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask)
+        }
+        return base
+    }
+
+    public static func nsMono(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+        registerBundledFonts()
+        let wantsMedium = (weight == .medium || weight == .semibold || weight == .bold)
+        if hasJetBrainsMono {
+            let name = (wantsMedium && hasJetBrainsMonoMedium) ? "JetBrainsMono-Medium" : "JetBrainsMono-Regular"
+            if let f = NSFont(name: name, size: size) { return f }
+        }
+        return NSFont(name: "Menlo", size: size) ?? NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+    }
+
+    public static func nsEditorial(_ size: CGFloat, weight: NSFont.Weight = .medium, italic: Bool = false) -> NSFont {
+        registerBundledFonts()
+        let wantsMedium = !italic && (weight == .medium || weight == .semibold || weight == .bold)
+        let name: String
+        if hasGaramond {
+            if italic { name = "EBGaramond-Italic" }
+            else if wantsMedium && hasGaramondMedium { name = "EBGaramond-Medium" }
+            else { name = "EBGaramond-Regular" }
+        } else {
+            name = italic ? "Georgia-Italic" : "Georgia"
+        }
+        return NSFont(name: name, size: size) ?? NSFont.systemFont(ofSize: size, weight: weight)
+    }
 }

@@ -206,7 +206,7 @@ public struct MenuBarView: View {
             footerButton(title: "New thread", shortcut: "⌘N") {
                 NSApp.activate(ignoringOtherApps: true)
                 openWindow(id: "main")
-                appState.showNewThreadSheet = true
+                appState.beginNewThread()
             }
             footerButton(title: "Quit Ziran", shortcut: "⌘Q") {
                 NSApp.terminate(nil)

@@ -58,7 +58,7 @@ public enum ToolParser {
             return (path.isEmpty ? name : path, meta, .plain, nil)
         }
 
-        let summary = firstLine(of: input)
+        let summary = extractField(from: input, keys: ["intent", "description", "command", "file_path", "path", "query", "pattern", "url"]) ?? firstLine(of: input)
         return (summary.isEmpty ? name : summary, "", .plain, nil)
     }
 

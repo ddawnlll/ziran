@@ -96,7 +96,7 @@ public struct InspectorView: View {
                 .lineLimit(1)
 
             Text(text)
-                .font(ZiranFont.serif(14))
+                .font(ZiranFont.ui(13))
                 .foregroundStyle(isDone || isActive ? ZiranColor.ink2 : ZiranColor.ink3)
                 .lineLimit(1)
                 .help(text)
