@@ -220,6 +220,10 @@ private struct DriftingPaintingBridge: NSViewRepresentable {
     func updateNSView(_ nsView: DriftingPaintingNSView, context: Context) {
         nsView.configure(image: image, isDark: isDark, shouldDrift: shouldDrift)
     }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: DriftingPaintingNSView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 260, height: 178))
+    }
 }
 
 private final class DriftingPaintingNSView: NSView {
@@ -369,6 +373,10 @@ private struct MacOSWindowObserverBridge: NSViewRepresentable {
             }
         }
         nsView.refreshWindowSetup()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: WindowObserverNSView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
     }
 }
 

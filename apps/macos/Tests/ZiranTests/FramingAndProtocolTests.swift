@@ -4,6 +4,8 @@
 // INVARIANTS: Zero external fixtures; tests exact wire invariants from adapter-v5/protocol.
 
 import Foundation
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Ziran
 
@@ -126,5 +128,76 @@ final class FramingAndProtocolTests: XCTestCase {
         let afterMB = currentRSSMB()
         XCTAssertEqual(state.threads[sid]?.itemsByIndex.count, 10)
         XCTAssertLessThan(afterMB - beforeMB, 40.0, "RSS grew unexpectedly during 2,000-chunk stream: +\(afterMB - beforeMB) MiB")
+    }
+
+    @MainActor
+    func testMainWindowLayoutFitsBoundsWhenSwitchingPlacesUnpaired() async throws {
+        ZiranFont.registerBundledFonts()
+        let suiteName = "ziran.layout.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = SettingsStore(defaults: defaults, keyPrefix: "lay.")
+        let creds = CredentialStore(fallbackDir: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let state = AppState(settings: settings, credentials: creds)
+        state.settings.appearance = .dark
+
+        let size = CGSize(width: 1027, height: 672)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.toolbarStyle = .unified
+        let host = NSHostingView(rootView: MainWindowView(appState: state))
+        host.frame = NSRect(origin: .zero, size: size)
+        window.contentView = host
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+            window.close()
+        }
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+
+        func findSplitViews(_ v: NSView) -> [NSSplitView] {
+            var res: [NSSplitView] = []
+            if let sv = v as? NSSplitView { res.append(sv) }
+            for sub in v.subviews { res.append(contentsOf: findSplitViews(sub)) }
+            return res
+        }
+
+        for place in [nil, SidebarPlace.swarm, .background, .context] {
+            state.selectedPlace = place
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(150))
+            let splits = findSplitViews(host)
+            XCTAssertFalse(splits.isEmpty, "Expected NavigationSplitView to back an NSSplitView")
+            for sv in splits {
+                for sub in sv.subviews {
+                    XCTAssertLessThanOrEqual(sub.frame.height, window.frame.height + 2.0, "SplitView subview height exceeded window height for place \(String(describing: place))")
+                }
+            }
+        }
+
+        // Clicking an already-selected place toggles back to the workspace; stale saved server without token prompts pairing.
+        state.selectedPlace = nil
+        state.toggleSidebarPlace(.background)
+        XCTAssertEqual(state.selectedPlace, .background)
+        state.toggleSidebarPlace(.background)
+        XCTAssertNil(state.selectedPlace)
+
+        let staleEp = ServerEndpoint(id: "stale-no-tok", name: "localhost", host: "localhost", httpPort: 7644, quicPort: 7645, isLocal: true)
+        settings.upsertServer(staleEp)
+        await state.bootstrap()
+        XCTAssertTrue(state.showStartSheet)
+
+        state.showStartSheet = false
+        await state.reconnectActiveServer()
+        XCTAssertTrue(state.showStartSheet)
     }
 }

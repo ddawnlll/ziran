@@ -67,20 +67,30 @@ public struct SidebarView: View {
                     .foregroundStyle(ZiranColor.ink3)
             }
 
-            if !appState.connectionStatus.isConnected && appState.activeServer != nil {
+            if !appState.connectionStatus.isConnected {
                 HStack(spacing: 6) {
                     Text(appState.connectionStatus.statusText)
                         .font(ZiranFont.serif(12.5, italic: true))
                         .foregroundStyle(ZiranColor.ink3)
                         .lineLimit(1)
                     Spacer()
-                    Button("reconnect") {
-                        Task { await appState.reconnectActiveServer() }
+                    if appState.hasStoredTokenForActiveServer {
+                        Button("reconnect") {
+                            Task { await appState.reconnectActiveServer() }
+                        }
+                        .buttonStyle(.plain)
+                        .font(ZiranFont.mono(10))
+                        .foregroundStyle(ZiranColor.seal)
+                        .underline()
+                    } else {
+                        Button("pair…") {
+                            appState.showStartSheet = true
+                        }
+                        .buttonStyle(.plain)
+                        .font(ZiranFont.mono(10))
+                        .foregroundStyle(ZiranColor.seal)
+                        .underline()
                     }
-                    .buttonStyle(.plain)
-                    .font(ZiranFont.mono(10))
-                    .foregroundStyle(ZiranColor.seal)
-                    .underline()
                 }
                 .transition(.opacity)
             }
@@ -100,15 +110,11 @@ public struct SidebarView: View {
         }
     }
 
-    /// Renders one sidebar place row.
+    /// Renders one sidebar place row; clicking an already-selected place toggles back to the workspace.
     private func placeButton(_ place: SidebarPlace, title: String, icon: String) -> some View {
         let isSelected = appState.selectedPlace == place
         return Button {
-            appState.selectedPlace = place
-            if place == .swarm, let sid = appState.selectedSessionID, appState.capabilities(forSessionID: sid).swarm {
-                appState.selectedPlace = nil
-                appState.threadSubView = .swarm
-            }
+            appState.toggleSidebarPlace(place)
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: icon)
@@ -177,10 +183,23 @@ public struct SidebarView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 if appState.groupedSessions.isEmpty {
-                    Text(appState.connectionStatus.isConnected ? "No threads yet. Press ⌘N to begin." : "Connect to a server to view threads.")
-                        .font(ZiranFont.serif(14, italic: true))
-                        .foregroundStyle(ZiranColor.ink3)
-                        .padding(14)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(appState.connectionStatus.isConnected ? "No threads yet. Press ⌘N to begin." : "Connect to a server to view threads.")
+                            .font(ZiranFont.serif(14, italic: true))
+                            .foregroundStyle(ZiranColor.ink3)
+
+                        if !appState.connectionStatus.isConnected {
+                            Button("Pair or use local…") {
+                                appState.selectedPlace = nil
+                                appState.showStartSheet = true
+                            }
+                            .buttonStyle(.plain)
+                            .font(ZiranFont.mono(11))
+                            .foregroundStyle(ZiranColor.seal)
+                            .underline()
+                        }
+                    }
+                    .padding(14)
                 } else {
                     ForEach(appState.groupedSessions, id: \.group) { group in
                         Text(group.group)

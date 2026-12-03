@@ -34,28 +34,27 @@ public struct MainWindowView: View {
     }
 
     public var body: some View {
-        ZStack {
-            NavigationSplitView(columnVisibility: $columnVisibility) {
-                SidebarView(appState: appState, renamingSession: $renamingSession)
-                    .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
-            } detail: {
-                centerContent
-                    .inspector(isPresented: $inspectorVisible) {
-                        Group {
-                            if let sid = appState.selectedSessionID, appState.selectedPlace == nil {
-                                InspectorView(appState: appState, sessionID: sid)
-                            } else {
-                                ZiranColor.side
-                            }
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            SidebarView(appState: appState, renamingSession: $renamingSession)
+                .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
+        } detail: {
+            centerContent
+                .inspector(isPresented: $inspectorVisible) {
+                    Group {
+                        if let sid = appState.selectedSessionID, appState.selectedPlace == nil {
+                            InspectorView(appState: appState, sessionID: sid)
+                        } else {
+                            ZiranColor.side
                         }
-                        .inspectorColumnWidth(min: 220, ideal: 256, max: 310)
                     }
-            }
-            .toolbar {
-                toolbarItems
-            }
-            .toolbarBackground(.hidden, for: .windowToolbar)
-
+                    .inspectorColumnWidth(min: 220, ideal: 256, max: 310)
+                }
+        }
+        .toolbar {
+            toolbarItems
+        }
+        .toolbarBackground(.hidden, for: .windowToolbar)
+        .overlay {
             if appState.showGoToPalette {
                 GoToPaletteView(appState: appState)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
@@ -82,7 +81,7 @@ public struct MainWindowView: View {
     private var centerContent: some View {
         Group {
             if let place = appState.selectedPlace {
-                UnavailablePlaceView(place: place)
+                UnavailablePlaceView(appState: appState, place: place)
             } else if let sid = appState.selectedSessionID {
                 switch appState.threadSubView {
                 case .thread:
@@ -99,8 +98,6 @@ public struct MainWindowView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion), value: appState.threadSubView)
-        .animation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion), value: appState.selectedPlace)
         .background(alignment: .top) {
             ZStack(alignment: .top) {
                 ZiranColor.paper
@@ -125,7 +122,7 @@ public struct MainWindowView: View {
 
             if !appState.connectionStatus.isConnected {
                 HStack(spacing: 10) {
-                    Button(isPairingLocal ? "Pairing locally…" : "Use local") {
+                    Button(appState.localLaunchStatus ?? (isPairingLocal ? "Starting & pairing locally…" : "Use local")) {
                         Task { await pairLocalFromEmptyState() }
                     }
                     .buttonStyle(.plain)
