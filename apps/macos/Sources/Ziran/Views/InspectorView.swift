@@ -8,6 +8,7 @@ import SwiftUI
 public struct InspectorView: View {
     @Bindable var appState: AppState
     public let sessionID: String
+    @State private var showInspectorBrushPopover: Bool = false
 
     public init(appState: AppState, sessionID: String) {
         self.appState = appState
@@ -191,7 +192,7 @@ public struct InspectorView: View {
                 .foregroundStyle(ZiranColor.ink3)
 
             Button {
-                if caps.models { appState.showBrushPopover.toggle() }
+                if caps.models { showInspectorBrushPopover.toggle() }
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(model)
@@ -221,6 +222,9 @@ public struct InspectorView: View {
             }
             .buttonStyle(WuPressButtonStyle())
             .disabled(!caps.models)
+            .popover(isPresented: $showInspectorBrushPopover, arrowEdge: .leading) {
+                BrushPopoverView(appState: appState, sessionID: sessionID)
+            }
             .help(caps.models ? "Change model or effort (⇧⌘M)" : "Model selection unavailable on \(backendID)")
         }
     }

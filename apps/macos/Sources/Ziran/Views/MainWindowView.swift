@@ -98,23 +98,48 @@ public struct MainWindowView: View {
     // MARK: - Center Content
 
     private var centerContent: some View {
-        Group {
-            if let place = appState.selectedPlace {
-                UnavailablePlaceView(appState: appState, place: place)
-            } else if let sid = appState.selectedSessionID {
-                switch appState.threadSubView {
-                case .thread:
-                    ThreadView(appState: appState, sessionID: sid)
-                case .plan where appState.capabilities(forSessionID: sid).plan:
-                    PlanView(appState: appState, sessionID: sid)
-                case .swarm where appState.capabilities(forSessionID: sid).swarm:
-                    SwarmView(appState: appState, sessionID: sid)
-                default:
-                    ThreadView(appState: appState, sessionID: sid)
+        VStack(spacing: 0) {
+            if let err = appState.lastConnectionError, !err.isEmpty, appState.connectionStatus.isConnected {
+                HStack(spacing: 8) {
+                    Text(err)
+                        .font(ZiranFont.status)
+                        .foregroundStyle(ZiranColor.seal)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("Dismiss") {
+                        appState.lastConnectionError = nil
+                    }
+                    .buttonStyle(.plain)
+                    .font(ZiranFont.metadata)
+                    .foregroundStyle(ZiranColor.ink3)
                 }
-            } else {
-                emptyWorkspaceState
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(ZiranColor.panel.opacity(0.92))
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(ZiranColor.line).frame(height: 1)
+                }
             }
+
+            Group {
+                if let place = appState.selectedPlace {
+                    UnavailablePlaceView(appState: appState, place: place)
+                } else if let sid = appState.selectedSessionID {
+                    switch appState.threadSubView {
+                    case .thread:
+                        ThreadView(appState: appState, sessionID: sid)
+                    case .plan where appState.capabilities(forSessionID: sid).plan:
+                        PlanView(appState: appState, sessionID: sid)
+                    case .swarm where appState.capabilities(forSessionID: sid).swarm:
+                        SwarmView(appState: appState, sessionID: sid)
+                    default:
+                        ThreadView(appState: appState, sessionID: sid)
+                    }
+                } else {
+                    emptyWorkspaceState
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(alignment: .top) {

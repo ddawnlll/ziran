@@ -321,6 +321,7 @@ final class LiveAdapterIntegrationTests: XCTestCase {
                         t = msg.get("type")
                         if t == "subscribe":
                             conn.sendall((json.dumps({"type":"session","session_id":sid}) + "\\n").encode())
+                            conn.sendall((json.dumps({"type":"done","id":msg.get("id")}) + "\\n").encode())
                         elif t == "get_model_catalog":
                             conn.sendall((json.dumps({"type":"model_catalog","routes":[{"model":"claude-opus-4-6","provider":"anthropic","available":True}]}) + "\\n").encode())
                         elif t == "permission_response":

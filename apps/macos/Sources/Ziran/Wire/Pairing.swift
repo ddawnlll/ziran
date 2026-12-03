@@ -10,10 +10,11 @@ public struct HealthProbeResult: Codable, Equatable, Sendable {
     public let ok: Bool
     public let adapterVersion: String?
     public let protocolVersion: Int?
+    public let backends: [String]?
     public let capabilities: [String]?
 
     enum CodingKeys: String, CodingKey {
-        case ok, capabilities
+        case ok, backends, capabilities
         case adapterVersion = "adapter_version"
         case protocolVersion = "protocol_version"
     }

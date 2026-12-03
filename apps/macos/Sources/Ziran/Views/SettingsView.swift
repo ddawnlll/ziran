@@ -332,7 +332,13 @@ public struct SettingsView: View {
                 Spacer()
                 if !appState.connectionStatus.isConnected {
                     Button(appState.localLaunchStatus ?? "Use local") {
-                        Task { try? await appState.connectLocalAdapter() }
+                        Task {
+                            do {
+                                try await appState.connectLocalAdapter()
+                            } catch {
+                                appState.lastConnectionError = error.localizedDescription
+                            }
+                        }
                     }
                     .disabled(appState.localLaunchStatus != nil)
                 }
@@ -394,6 +400,9 @@ public struct SettingsView: View {
                                         if let tok = appState.credentials.loadToken(forServerID: srv.id) {
                                             appState.settings.activeServerID = srv.id
                                             Task { await appState.connect(to: srv, token: tok) }
+                                        } else {
+                                            appState.lastConnectionError = "No saved token for \(srv.name) — pair again."
+                                            appState.showStartSheet = true
                                         }
                                     }
                                     .buttonStyle(WuPressButtonStyle())

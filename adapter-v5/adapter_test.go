@@ -546,6 +546,9 @@ func TestRealJCodeBackend(t *testing.T) {
 						sawContinueOnDisconnect.Store(true)
 					}
 					switch f["type"] {
+					case "subscribe":
+						b, _ := json.Marshal(map[string]any{"type": "done", "id": f["id"]})
+						_, _ = conn.Write(append(b, '\n'))
 					case "message":
 						_, _ = conn.Write([]byte(`{"type":"text_delta","text":"jcode reply"}` + "\n"))
 						_, _ = conn.Write([]byte(`{"type":"done"}` + "\n"))

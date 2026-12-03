@@ -557,6 +557,7 @@ public final class AppState {
     }
 
     public func createSession(backendID: String, title: String?, workingDir: String?, model: String? = nil) async {
+        lastConnectionError = nil
         do {
             let (sess, rev) = try await client.createSession(
                 backendID: backendID,
@@ -647,7 +648,7 @@ public final class AppState {
                 threads[sessionID] = record
                 if let events = sub.replay.events, !events.isEmpty {
                     for entry in events {
-                        applySessionEvent(entry.payload, seq: entry.seq)
+                        applySessionEvent(entry.payload, seq: entry.seq, isReplay: true)
                     }
                 }
                 var hasMore = sub.replay.hasMore
@@ -663,12 +664,20 @@ public final class AppState {
                             threads[sessionID] = gapRec
                         }
                         await fetchHistoryTail(sessionID: sessionID, replaceExisting: true)
+                        hasMore = false
                         break
                     }
                     for entry in (more.events ?? []) {
-                        applySessionEvent(entry.payload, seq: entry.seq)
+                        applySessionEvent(entry.payload, seq: entry.seq, isReplay: true)
                     }
                     hasMore = more.hasMore && !(more.events ?? []).isEmpty
+                }
+                if hasMore {
+                    if var gapRec = threads[sessionID] {
+                        gapRec.hasGap = true
+                        threads[sessionID] = gapRec
+                    }
+                    await fetchHistoryTail(sessionID: sessionID, replaceExisting: true)
                 }
                 if var updated = threads[sessionID] {
                     updated.lastSeq = max(updated.lastSeq, sub.replay.latestSeq)
@@ -948,6 +957,7 @@ public final class AppState {
     public func setModel(sessionID: String, model: String, provider: String, effort: String? = nil) async {
         let caps = capabilities(forSessionID: sessionID)
         guard caps.models else { return }
+        threads[sessionID]?.lastError = nil
         let appliedEffort = caps.reasoningEffort ? effort : nil
         do {
             try await client.setModel(sessionID: sessionID, model: model, provider: provider, effort: appliedEffort)
@@ -984,7 +994,7 @@ public final class AppState {
     }
 
     /// Applies one live or replayed `SessionEvent` into `threads[sessionID]`, enforcing monotonic seq.
-    public func applySessionEvent(_ ev: SessionEvent, seq: UInt64?) {
+    public func applySessionEvent(_ ev: SessionEvent, seq: UInt64?, isReplay: Bool = false) {
         let sid = ev.sessionID
         var tr = threads[sid] ?? ThreadRecord(session: SessionSummary(id: sid, status: "working", updatedAtMs: ev.observedAtMs ?? 0))
 
@@ -1098,54 +1108,71 @@ public final class AppState {
                 tr.pendingPermissions.append(prompt)
             }
             tr.session.status = "waiting"
-            postLocalNotification(
-                id: "perm-\(reqID)",
-                title: "\(tr.session.title ?? sid)",
-                body: "asks to run \(prompt.toolName): \(prompt.description)",
-                category: "PERMISSION_REQUEST",
-                userInfo: ["session_id": sid, "request_id": reqID]
-            )
+            if !isReplay {
+                postLocalNotification(
+                    id: "perm-\(reqID)",
+                    title: "\(tr.session.title ?? sid)",
+                    body: "asks to run \(prompt.toolName): \(prompt.description)",
+                    category: "PERMISSION_REQUEST",
+                    userInfo: ["session_id": sid, "request_id": reqID]
+                )
+            }
 
         case "title_changed":
             if let t = ev.title, !t.isEmpty {
                 tr.session.title = t
             }
 
+        case "session_status":
+            if let status = ev.status, !status.isEmpty {
+                tr.session.status = status
+            }
+
         case "turn_done":
             tr.activeTurnID = nil
+            tr.activeOperationID = nil
             tr.turnStartedAt = nil
             tr.pendingPermissions.removeAll()
             tr.session.status = "done"
             commitLiveTurnToHistory(&tr)
-            postLocalNotification(
-                id: "done-\(sid)-\(ev.turnID ?? "")",
-                title: tr.session.title ?? sid,
-                body: "Finished turn",
-                category: "TURN_DONE",
-                userInfo: ["session_id": sid]
-            )
+            if !isReplay {
+                postLocalNotification(
+                    id: "done-\(sid)-\(ev.turnID ?? "")",
+                    title: tr.session.title ?? sid,
+                    body: "Finished turn",
+                    category: "TURN_DONE",
+                    userInfo: ["session_id": sid]
+                )
+            }
 
         case "turn_stopped":
             tr.activeTurnID = nil
+            tr.activeOperationID = nil
             tr.turnStartedAt = nil
             tr.pendingPermissions.removeAll()
             tr.session.status = "idle"
+            if let err = ev.error, !err.isEmpty {
+                tr.lastError = err
+            }
             commitLiveTurnToHistory(&tr)
 
         case "error":
             tr.activeTurnID = nil
+            tr.activeOperationID = nil
             tr.turnStartedAt = nil
             tr.pendingPermissions.removeAll()
             tr.session.status = "error"
             tr.lastError = ev.error ?? "agent error"
             commitLiveTurnToHistory(&tr)
-            postLocalNotification(
-                id: "err-\(sid)",
-                title: tr.session.title ?? sid,
-                body: tr.lastError ?? "Turn error",
-                category: "TURN_ERROR",
-                userInfo: ["session_id": sid]
-            )
+            if !isReplay {
+                postLocalNotification(
+                    id: "err-\(sid)",
+                    title: tr.session.title ?? sid,
+                    body: tr.lastError ?? "Turn error",
+                    category: "TURN_ERROR",
+                    userInfo: ["session_id": sid]
+                )
+            }
 
         default:
             break

@@ -42,19 +42,44 @@ type Driver struct {
 	cache map[string]cachedJCodeSession
 }
 
+func resolveSocketPath(explicit, jcodeHome string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if envSock := os.Getenv("JCODE_SOCKET"); envSock != "" {
+		return envSock
+	}
+	var candidates []string
+	if os.Getenv("JCODE_HOME") != "" && jcodeHome != "" {
+		candidates = append(candidates, filepath.Join(jcodeHome, "jcode.sock"))
+	}
+	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
+		candidates = append(candidates, filepath.Join(xdg, "jcode.sock"))
+	}
+	if tmp := os.TempDir(); tmp != "" {
+		candidates = append(candidates, filepath.Join(tmp, "jcode.sock"))
+	}
+	if jcodeHome != "" {
+		candidates = append(candidates, filepath.Join(jcodeHome, "jcode.sock"))
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			return c
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates[0]
+	}
+	return ""
+}
+
 func New(cfg Config) *Driver {
 	home, _ := os.UserHomeDir()
 	jcodeHome := os.Getenv("JCODE_HOME")
 	if jcodeHome == "" && home != "" {
 		jcodeHome = filepath.Join(home, ".jcode")
 	}
-	if cfg.SocketPath == "" {
-		if envSock := os.Getenv("JCODE_SOCKET"); envSock != "" {
-			cfg.SocketPath = envSock
-		} else if jcodeHome != "" {
-			cfg.SocketPath = filepath.Join(jcodeHome, "jcode.sock")
-		}
-	}
+	cfg.SocketPath = resolveSocketPath(cfg.SocketPath, jcodeHome)
 	if cfg.SessionsDir == "" && jcodeHome != "" {
 		cfg.SessionsDir = filepath.Join(jcodeHome, "sessions")
 	}
@@ -109,11 +134,24 @@ func (d *Driver) Info(ctx context.Context) (agentsdk.BackendInfo, error) {
 }
 
 func (d *Driver) dialSocket(ctx context.Context) (net.Conn, error) {
-	if d.cfg.SocketPath == "" {
+	sockPath := d.cfg.SocketPath
+	if sockPath != "" {
+		if _, err := os.Stat(sockPath); err != nil {
+			home, _ := os.UserHomeDir()
+			jcodeHome := os.Getenv("JCODE_HOME")
+			if jcodeHome == "" && home != "" {
+				jcodeHome = filepath.Join(home, ".jcode")
+			}
+			if resolved := resolveSocketPath("", jcodeHome); resolved != "" {
+				sockPath = resolved
+			}
+		}
+	}
+	if sockPath == "" {
 		return nil, fmt.Errorf("%w: jcode socket path not configured", agentsdk.ErrUnavailable)
 	}
 	dialer := net.Dialer{Timeout: 3 * time.Second}
-	return dialer.DialContext(ctx, "unix", d.cfg.SocketPath)
+	return dialer.DialContext(ctx, "unix", sockPath)
 }
 
 func writeNDJSON(conn net.Conn, v any) error {
@@ -239,9 +277,9 @@ func (d *Driver) GetHistory(ctx context.Context, sessionID string, offset, limit
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	id := d.nextID.Add(1)
 	if err := writeNDJSON(conn, map[string]any{
-		"type":                   "resume_session",
+		"type":                   "subscribe",
 		"id":                     id,
-		"session_id":             sessionID,
+		"target_session_id":      sessionID,
 		"continue_on_disconnect": true,
 	}); err != nil {
 		return agentsdk.HistoryPage{}, err
@@ -594,18 +632,29 @@ func (d *Driver) SendTurn(ctx context.Context, req agentsdk.TurnRequest, emit ag
 	turnID := fmt.Sprintf("jc-turn-%d", time.Now().UnixNano())
 
 	// Always attach with continue_on_disconnect: true (non-negotiable rule).
+	resumeID := d.nextID.Add(1)
 	if err := writeNDJSON(conn, map[string]any{
-		"type":                   "resume_session",
-		"id":                     d.nextID.Add(1),
-		"session_id":             req.SessionID,
+		"type":                   "subscribe",
+		"id":                     resumeID,
+		"target_session_id":      req.SessionID,
 		"continue_on_disconnect": true,
 	}); err != nil {
 		_ = conn.Close()
 		return agentsdk.TurnResult{}, err
 	}
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err := waitForJCodeAckOrDone(sc, resumeID); err != nil {
+		_ = conn.Close()
+		return agentsdk.TurnResult{}, err
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+
+	msgID := d.nextID.Add(1)
 	msgFrame := map[string]any{
 		"type":       "message",
-		"id":         d.nextID.Add(1),
+		"id":         msgID,
 		"session_id": req.SessionID,
 		"content":    req.Text,
 	}
@@ -641,11 +690,10 @@ func (d *Driver) SendTurn(ctx context.Context, req agentsdk.TurnRequest, emit ag
 			d.mu.Unlock()
 			_ = conn.Close()
 		}()
-		sc := bufio.NewScanner(conn)
-		sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
 		liveInputs := make(map[string]string)
 		for sc.Scan() {
 			var f struct {
+				ID          uint64          `json:"id"`
 				Type        string          `json:"type"`
 				Text        string          `json:"text"`
 				CallID      string          `json:"call_id"`
@@ -695,13 +743,20 @@ func (d *Driver) SendTurn(ctx context.Context, req agentsdk.TurnRequest, emit ag
 					emit(agentsdk.Event{Kind: "permission_request", SessionID: req.SessionID, TurnID: turnID, RequestID: f.RequestID, ToolName: f.Name, Description: f.Description, ObservedMs: now})
 				}
 			case "done", "turn_done":
+				if f.ID == resumeID {
+					continue
+				}
 				if emit != nil {
 					emit(agentsdk.Event{Kind: "turn_done", SessionID: req.SessionID, TurnID: turnID, OperationID: req.OperationID, Status: "done", ObservedMs: now})
 				}
 				return
 			case "cancelled", "turn_stopped":
 				if emit != nil {
-					emit(agentsdk.Event{Kind: "turn_stopped", SessionID: req.SessionID, TurnID: turnID, OperationID: req.OperationID, Status: "stopped", ObservedMs: now})
+					if f.Message != "" {
+						emit(agentsdk.Event{Kind: "error", SessionID: req.SessionID, TurnID: turnID, OperationID: req.OperationID, Error: f.Message, ObservedMs: now})
+					} else {
+						emit(agentsdk.Event{Kind: "turn_stopped", SessionID: req.SessionID, TurnID: turnID, OperationID: req.OperationID, Status: "stopped", ObservedMs: now})
+					}
 				}
 				return
 			case "error":
@@ -744,24 +799,77 @@ func (d *Driver) CancelTurn(ctx context.Context, sessionID string) error {
 	})
 }
 
+func waitForJCodeAckOrDone(sc *bufio.Scanner, targetID uint64) error {
+	for sc.Scan() {
+		var frame struct {
+			ID      uint64 `json:"id"`
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(sc.Bytes(), &frame) != nil {
+			continue
+		}
+		if frame.ID != 0 && frame.ID != targetID {
+			continue
+		}
+		if frame.Type == "error" {
+			return fmt.Errorf("jcode: %s", frame.Message)
+		}
+		if frame.Type == "done" || frame.Type == "model_changed" || frame.Type == "reasoning_effort_changed" {
+			return nil
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: jcode closed before done", agentsdk.ErrUnavailable)
+}
+
 func (d *Driver) ListModels(ctx context.Context) ([]agentsdk.ModelRoute, error) {
 	conn, err := d.dialSocket(ctx)
 	if err != nil {
 		return []agentsdk.ModelRoute{}, nil
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+
+	subID := d.nextID.Add(1)
 	if err := writeNDJSON(conn, map[string]any{
-		"type": "get_model_catalog",
-		"id":   d.nextID.Add(1),
+		"type":                   "subscribe",
+		"id":                     subID,
+		"working_dir":            os.TempDir(),
+		"continue_on_disconnect": true,
 	}); err != nil {
 		return nil, err
 	}
-	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	if err := waitForJCodeAckOrDone(sc, subID); err != nil {
+		return []agentsdk.ModelRoute{}, nil
+	}
+
+	catID := d.nextID.Add(1)
+	if err := writeNDJSON(conn, map[string]any{
+		"type":                    "get_model_catalog",
+		"id":                      catID,
+		"subscribe_usage_updates": false,
+	}); err != nil {
+		return nil, err
+	}
 	for sc.Scan() {
 		var frame struct {
-			Type   string `json:"type"`
+			ID             uint64 `json:"id"`
+			Type           string `json:"type"`
+			Message        string `json:"message"`
+			AvailableModel []string `json:"available_models"`
+			AvailRoutes    []struct {
+				Model     string `json:"model"`
+				Provider  string `json:"provider"`
+				APIMethod string `json:"api_method"`
+				Available bool   `json:"available"`
+				Detail    string `json:"detail"`
+			} `json:"available_model_routes"`
 			Routes []struct {
 				Model     string `json:"model"`
 				Provider  string `json:"provider"`
@@ -770,15 +878,35 @@ func (d *Driver) ListModels(ctx context.Context) ([]agentsdk.ModelRoute, error) 
 				Detail    string `json:"detail"`
 			} `json:"routes"`
 		}
-		if json.Unmarshal(sc.Bytes(), &frame) == nil && len(frame.Routes) > 0 {
-			out := make([]agentsdk.ModelRoute, 0, len(frame.Routes))
-			for _, r := range frame.Routes {
+		if json.Unmarshal(sc.Bytes(), &frame) != nil {
+			continue
+		}
+		if frame.Type == "error" && (frame.ID == 0 || frame.ID == catID) {
+			return []agentsdk.ModelRoute{}, nil
+		}
+		rawRoutes := frame.AvailRoutes
+		if len(rawRoutes) == 0 {
+			rawRoutes = frame.Routes
+		}
+		if len(rawRoutes) > 0 {
+			out := make([]agentsdk.ModelRoute, 0, len(rawRoutes))
+			for _, r := range rawRoutes {
 				out = append(out, agentsdk.ModelRoute{
 					Model:     r.Model,
 					Provider:  r.Provider,
 					APIMethod: r.APIMethod,
 					Available: r.Available,
 					Detail:    r.Detail,
+				})
+			}
+			return out, nil
+		}
+		if len(frame.AvailableModel) > 0 && (frame.ID == 0 || frame.ID == catID) {
+			out := make([]agentsdk.ModelRoute, 0, len(frame.AvailableModel))
+			for _, m := range frame.AvailableModel {
+				out = append(out, agentsdk.ModelRoute{
+					Model:     m,
+					Available: true,
 				})
 			}
 			return out, nil
@@ -793,25 +921,50 @@ func (d *Driver) SetModel(ctx context.Context, sessionID, model, provider, effor
 		return err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+
+	resID := d.nextID.Add(1)
+	if err := writeNDJSON(conn, map[string]any{
+		"type":                   "subscribe",
+		"id":                     resID,
+		"target_session_id":      sessionID,
+		"continue_on_disconnect": true,
+	}); err != nil {
+		return err
+	}
+	if err := waitForJCodeAckOrDone(sc, resID); err != nil {
+		return err
+	}
+
 	if model != "" {
+		mID := d.nextID.Add(1)
 		if err := writeNDJSON(conn, map[string]any{
-			"type":       "set_model",
-			"id":         d.nextID.Add(1),
-			"session_id": sessionID,
-			"model":      model,
-			"provider":   provider,
+			"type":     "set_model",
+			"id":       mID,
+			"model":    model,
+			"provider": provider,
 		}); err != nil {
+			return err
+		}
+		if err := waitForJCodeAckOrDone(sc, mID); err != nil {
 			return err
 		}
 	}
 	if effort != "" {
-		return writeNDJSON(conn, map[string]any{
-			"type":             "set_reasoning_effort",
-			"id":               d.nextID.Add(1),
-			"session_id":       sessionID,
-			"reasoning_effort": effort,
-		})
+		eID := d.nextID.Add(1)
+		if err := writeNDJSON(conn, map[string]any{
+			"type":   "set_reasoning_effort",
+			"id":     eID,
+			"effort": effort,
+		}); err != nil {
+			return err
+		}
+		if err := waitForJCodeAckOrDone(sc, eID); err != nil {
+			return err
+		}
 	}
 	return nil
 }

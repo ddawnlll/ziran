@@ -109,20 +109,28 @@ public struct MenuBarView: View {
         let kind = AgentKind.resolve(label: sess.agentLabel, fallbackID: sess.id)
 
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                SealView(kind: kind, size: 22)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(sess.title ?? sess.id)
-                        .font(ZiranFont.navigation)
-                        .foregroundStyle(ZiranColor.ink)
-                        .lineLimit(1)
-                    Text(prompt != nil ? "asks to run a command" : "waiting for you")
-                        .font(ZiranFont.status)
-                        .foregroundStyle(ZiranColor.ink3)
+            Button {
+                NSApp.activate(ignoringOtherApps: true)
+                openWindow(id: "main")
+                Task { await appState.openSession(sess.id) }
+            } label: {
+                HStack(spacing: 8) {
+                    SealView(kind: kind, size: 22)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(sess.title ?? sess.id)
+                            .font(ZiranFont.navigation)
+                            .foregroundStyle(ZiranColor.ink)
+                            .lineLimit(1)
+                        Text(prompt != nil ? "asks to run a command" : "waiting for you")
+                            .font(ZiranFont.status)
+                            .foregroundStyle(ZiranColor.ink3)
+                    }
+                    Spacer()
+                    ThreadStatusMark(state: .waitingForYou)
                 }
-                Spacer()
-                ThreadStatusMark(state: .waitingForYou)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
             if let prompt {
                 Text(prompt.description)

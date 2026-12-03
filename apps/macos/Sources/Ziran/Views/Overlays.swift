@@ -59,11 +59,14 @@ public struct GoToPaletteView: View {
             return false
         }
 
-        let places: [PaletteEntry] = [
-            .place(.swarm, "Swarm"),
+        var allPlaces: [PaletteEntry] = [
             .place(.background, "Background"),
             .place(.context, "Memory, tools, accounts"),
-        ].filter { entry in
+        ]
+        if !appState.connectionStatus.isConnected || appState.backends.contains(where: { $0.capabilities.swarm }) {
+            allPlaces.insert(.place(.swarm, "Swarm"), at: 0)
+        }
+        let places = allPlaces.filter { entry in
             if case .place(_, let title) = entry {
                 return q.isEmpty || title.lowercased().contains(q)
             }
@@ -228,7 +231,7 @@ public struct GoToPaletteView: View {
             case .settings: openSettings()
             }
         case .place(let p, _):
-            appState.selectedPlace = p
+            appState.toggleSidebarPlace(p)
         }
     }
 }
@@ -238,6 +241,7 @@ public struct GoToPaletteView: View {
 public struct BrushPopoverView: View {
     @Bindable var appState: AppState
     public let sessionID: String
+    @State private var query: String = ""
 
     public init(appState: AppState, sessionID: String) {
         self.appState = appState
@@ -253,7 +257,16 @@ public struct BrushPopoverView: View {
     }
 
     private var routes: [ModelRoute] {
-        appState.modelsByBackend[backendID] ?? []
+        let all = appState.modelsByBackend[backendID] ?? []
+        let sorted = all.sorted { a, b in
+            if a.available != b.available { return a.available && !b.available }
+            return false
+        }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return sorted }
+        return sorted.filter {
+            $0.model.lowercased().contains(q) || $0.provider.lowercased().contains(q)
+        }
     }
 
     public var body: some View {
@@ -262,15 +275,41 @@ public struct BrushPopoverView: View {
                 .font(ZiranFont.heading)
                 .foregroundStyle(ZiranColor.ink)
 
+            if let err = appState.threads[sessionID]?.lastError, !err.isEmpty {
+                Text(err)
+                    .font(ZiranFont.status)
+                    .foregroundStyle(ZiranColor.seal)
+                    .lineLimit(2)
+            }
+
             if !caps.models {
                 Text("This backend does not expose model selection.")
                     .font(ZiranFont.status)
                     .foregroundStyle(ZiranColor.ink3)
-            } else if routes.isEmpty {
-                Text("No models advertised by \(backendID).")
-                    .font(ZiranFont.status)
-                    .foregroundStyle(ZiranColor.ink3)
+            } else if (appState.modelsByBackend[backendID] ?? []).isEmpty {
+                HStack(spacing: 8) {
+                    Text("No models advertised by \(backendID).")
+                        .font(ZiranFont.status)
+                        .foregroundStyle(ZiranColor.ink3)
+                    Spacer()
+                    Button("Reload") {
+                        Task { await appState.loadAllModels() }
+                    }
+                    .buttonStyle(.plain)
+                    .font(ZiranFont.metadata)
+                    .foregroundStyle(ZiranColor.seal)
+                }
             } else {
+                if (appState.modelsByBackend[backendID] ?? []).count > 8 {
+                    TextField("Filter models…", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(ZiranFont.metadata)
+                        .foregroundStyle(ZiranColor.ink)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(ZiranColor.paper2.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
+                }
+
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(routes) { route in
@@ -337,8 +376,8 @@ public struct BrushPopoverView: View {
                             let isOn = currentEffort == level
                             let inkOp = 0.16 + Double(idx) / Double(max(1, efforts.count - 1)) * 0.80
                             Button {
-                                let model = appState.threads[sessionID]?.selectedModel ?? routes.first?.model ?? ""
-                                let provider = appState.threads[sessionID]?.selectedProvider ?? routes.first?.provider ?? ""
+                                let model = appState.threads[sessionID]?.selectedModel ?? appState.settings.defaultModel ?? routes.first?.model ?? ""
+                                let provider = appState.threads[sessionID]?.selectedProvider ?? appState.settings.defaultProvider ?? routes.first?.provider ?? ""
                                 Task {
                                     await appState.setModel(sessionID: sessionID, model: model, provider: provider, effort: level)
                                 }
@@ -364,6 +403,11 @@ public struct BrushPopoverView: View {
         .padding(14)
         .frame(width: 310)
         .background(ZiranColor.panel)
+        .task {
+            if (appState.modelsByBackend[backendID] ?? []).isEmpty, caps.models {
+                await appState.loadAllModels()
+            }
+        }
     }
 }
 
@@ -577,7 +621,15 @@ public struct NewThreadSheet: View {
         }
         .onAppear {
             searchFocused = true
-            selectedIndex = 0
+            if let preselected = appState.newThreadProject,
+               let idx = rows.firstIndex(where: { row in
+                   if case .project(let path) = row { return path == preselected }
+                   return false
+               }) {
+                selectedIndex = idx
+            } else {
+                selectedIndex = 0
+            }
         }
         .onChange(of: query) { _, _ in
             selectedIndex = 0

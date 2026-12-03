@@ -66,9 +66,13 @@ private struct ZiranCommands: Commands {
             .keyboardShortcut("k", modifiers: [.command])
 
             Button("Model & Effort…") {
-                appState.showBrushPopover.toggle()
+                if let sid = appState.selectedSessionID,
+                   appState.capabilities(forSessionID: sid).models {
+                    appState.showBrushPopover.toggle()
+                }
             }
             .keyboardShortcut("m", modifiers: [.shift, .command])
+            .disabled(appState.selectedSessionID.map { !appState.capabilities(forSessionID: $0).models } ?? true)
 
             Button("Stop Active Turn") {
                 if let sid = appState.selectedSessionID {

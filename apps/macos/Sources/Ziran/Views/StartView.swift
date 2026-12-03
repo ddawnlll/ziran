@@ -162,6 +162,8 @@ public struct StartView: View {
     private func localAdapterBanner(endpoint: ServerEndpoint?) -> some View {
         let detected = endpoint != nil
         let target = endpoint ?? ServerEndpoint(id: "local-default", name: "localhost", host: "localhost", httpPort: 7644, quicPort: 7645, useTLS: false, isLocal: true)
+        let detectedBackends = appState.localAdapterProbe?.health.backends?.filter { !$0.isEmpty } ?? []
+        let backendSummary = detectedBackends.isEmpty ? "ziran-adapter-v5" : detectedBackends.joined(separator: " & ")
         return HStack(spacing: 12) {
             Circle()
                 .fill(detected ? ZiranColor.green : ZiranColor.seal.opacity(0.55))
@@ -170,7 +172,7 @@ public struct StartView: View {
                 Text(detected ? "The Ziran adapter is running on this Mac" : "Local adapter on this Mac")
                     .font(ZiranFont.body)
                     .foregroundStyle(ZiranColor.ink)
-                Text(detected ? "\(target.displayAddress) · jcode and pu" : "\(target.displayAddress) · start and pair local ziran-adapter-v5")
+                Text(detected ? "\(target.displayAddress) · \(backendSummary)" : "\(target.displayAddress) · start and pair local ziran-adapter-v5")
                     .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
             }
