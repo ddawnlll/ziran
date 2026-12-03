@@ -58,11 +58,12 @@ make run      # builds Ziran.app and launches it
 Climb only when the simpler rung demonstrably fails:
 
 1. **Rung 1 — Pure SwiftUI + `Foundation` / `Network.framework`:** `NavigationSplitView`, `.inspector`, `WindowGroup`, `Settings`, `MenuBarExtra`, `URLSessionWebSocketTask`, `NWConnection` + `NWProtocolQUIC`.
-2. **Rung 2 — Minimal AppKit bridge (`NSViewRepresentable`):** Used *only* where macOS 14 SwiftUI stops:
-   - `isMovableByWindowBackground` for dragging the window by the painting/wash under the transparent unified toolbar (macOS 15 has `.windowBackgroundDragBehavior(.enabled)`, kept under `#available(macOS 15, *)`).
+2. **Rung 2 — Minimal AppKit bridge (`NSViewRepresentable` / `NSImage`):** Used *only* where macOS 14 SwiftUI stops:
+   - `WindowObserverNSView` for `isMovableByWindowBackground`, paper window backing color (no bright flash in Night mode), and `NSWindow.didChangeOcclusionStateNotification` / `NSApplication.didHideNotification` visibility tracking.
+   - `DriftingPaintingNSView` (`CALayer` + `CABasicAnimation`) for the 34-second sidebar painting drift on WindowServer GPU (~0.0–0.1% idle CPU vs ~20% under SwiftUI `.repeatForever` / `TimelineView`).
    - `NSEvent.trackSwipeEvent` for two-finger horizontal swipe between threads.
-   - `NSHapticFeedbackManager` on send stamp.
-   - `CTFontManagerRegisterFontsForURL` fallback when running unbundled (`swift run`).
+   - `NSHapticFeedbackManager` on send stamp and `MenuBarTrigramIcon` template `NSImage` for `MenuBarExtra`.
+   - `CTFontManagerRegisterFontsForURL` fallback when running unbundled (`swift run` / `swift test`).
 3. **Rung 3 — System C `zlib` (`import zlib`):** Used only for RFC 1952 gzip decompression/compression (`FlagGzip = 0x02`) in `Wire/Framing.swift` so we stay 100% compatible with Go `compress/gzip` without third-party packages.
 
 ---
@@ -73,5 +74,6 @@ Climb only when the simpler rung demonstrably fails:
 - `SKIP: Memory (list/search/forget), MCP tools, Accounts & usage windows, Hooks` — `adapter-v5` has no `memory.*`, `mcp.*`, `accounts.*`, or `hooks.*` RPCs yet. View renders `"not available on this server yet"`.
 - `SKIP: Per-agent swarm direct messaging & stopping individual swarm workers` — `adapter-v5` `operations.dispatch` and `operations.cancel` target `session_id`, not individual swarm subagent sessions directly unless exposed as sessions. Swarm view parses tool/agent events leniently from existing session events and marks per-agent direct controls unavailable until `adapter-v5` adds them.
 - `SKIP: Panels as external editable files & voice dictation` — `adapter-v5` has no panel-file sync or audio upload RPCs yet; panel tool outputs render inline when present in tool events.
-- `SKIP: macOS 15-only TextRenderer per-word fade & .windowBackgroundDragBehavior` — Target is macOS 14.0+; guarded with `#available(macOS 15, *)` where beneficial and clean macOS 14 fallbacks everywhere else.
+- `SKIP: macOS 15-only TextRenderer per-word fade & .windowBackgroundDragBehavior` — Target is macOS 14.0+; AppKit `WindowObserverNSView` covers macOS 14 and 15 identically without duplicate code paths.
+- `SKIP: Bonjour/mDNS remote adapter auto-discovery` — Local adapter discovery probes `localhost:7644/health`; remote servers connect via host/code or `ziran://pair` link until `adapter-v5` advertises a Bonjour service.
 - `SKIP: Apple Developer ID notarization & Sparkle` — Build produces an ad-hoc signed `build/Ziran.app`; no release/distribution tooling.

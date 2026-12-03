@@ -1,7 +1,7 @@
-// WHY: Locates bundled fonts/paintings/washes/grain and draws the paper texture, slow painting drift, and macOS 14 window drag bridge.
-// WHAT: AssetLocator, SceneKind catalog, cached NSImage loader, tiled paper grain overlay, and WindowDragArea.
-// WHERE: Look/Scenes.swift — used by Sidebar, Main window, and Settings Scene tab.
-// INVARIANTS: Works both inside Ziran.app and via `swift run`/`swift test`; pauses animation when inactive or reduced motion; never stretches paintings full-screen.
+// WHY: Locates bundled fonts/paintings/washes/grain and draws paper texture, GPU painting drift, and window drag/visibility hooks.
+// WHAT: AssetLocator, SceneKind catalog, cached NSImage loader, tiled grain, CALayer CABasicAnimation drift, and WindowObserverNSView.
+// WHERE: Look/Scenes.swift — used by Sidebar, Main window, Start, and Settings Scene tab.
+// INVARIANTS: Works inside Ziran.app and `swift test`; painting drift runs on WindowServer GPU (~0% CPU) and halts when hidden, inactive, or reduced-motion.
 
 import AppKit
 import SwiftUI

@@ -1,7 +1,7 @@
-// WHY: Renders Ziran's agent trigram seals, send stamp stroke, and thread state indicators without Chinese characters.
-// WHAT: AgentKind trigram bit patterns, deterministic rough-edged indigo seal, send arrow, and status markers.
-// WHERE: Look/Seals.swift — used by sidebar rows, thread headers, plan/swarm rosters, and composer send button.
-// INVARIANTS: Zero Chinese characters; solid=1 and broken=0 read top-to-bottom; uses indigo seal accent only.
+// WHY: Renders Ziran's agent trigram seals, send stamp stroke, menu bar trigram template, and calm live status indicators.
+// WHAT: AgentKind trigram bits, rough indigo seal, SendArrowShape, BrailleSpinnerView, InkFlowLine, ConnectionStatusDot, and MenuBarTrigramIcon.
+// WHERE: Look/Seals.swift — used by sidebar rows, thread headers, plan/swarm rosters, composer, and MenuBarExtra.
+// INVARIANTS: Zero Chinese characters; solid=1 and broken=0 read top-to-bottom; uses indigo seal accent only; animations halt when hidden or reduced-motion.
 
 import SwiftUI
 

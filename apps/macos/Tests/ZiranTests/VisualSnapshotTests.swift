@@ -1,5 +1,5 @@
-// WHY: Generates real SwiftUI/AppKit PNG screenshots and a <=10s motion clip when ZIRAN_VISUAL_OUT is set.
-// WHAT: VisualSnapshotTests rendering Start, Main (Day/Night), Plan, Swarm, Settings, MenuBar, and a motion GIF via NSWindow.
+// WHY: Generates real SwiftUI/AppKit PNG screenshots and <=10s motion clips for all 8 design movements when ZIRAN_VISUAL_OUT is set.
+// WHAT: VisualSnapshotTests rendering Start, Main (Day/Night), Plan, Settings, MenuBar, Sidebar, Inspector, edge cases, and 8 motion clips via NSWindow.
 // WHERE: Tests/ZiranTests/VisualSnapshotTests.swift
 // INVARIANTS: Skips during normal `make test`; only writes files into ZIRAN_VISUAL_OUT when explicitly requested.
 

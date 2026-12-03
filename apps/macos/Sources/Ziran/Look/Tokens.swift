@@ -1,7 +1,7 @@
-// WHY: Centralizes every colour, spacing, radius, and motion token from design/ziran-macos.
-// WHAT: Dynamic day/night NSColor-backed SwiftUI Colors and cubic-bezier(.22, 1, .36, 1) animations.
+// WHY: Centralizes every colour, spacing, hover/press/focus style, and motion token from design/wu-wei.
+// WHAT: Dynamic day/night NSColor-backed SwiftUI Colors, cubic-bezier(.22, 1, .36, 1) animations, window-visibility key, and Wu hover/press/focus modifiers.
 // WHERE: Look/Tokens.swift — imported by every View and AppKit bridge.
-// INVARIANTS: Zero red or orange anywhere; errors use ink + indigo seal accent; reduced motion collapses animations to short fades.
+// INVARIANTS: Zero red or orange anywhere; errors use ink + indigo seal accent; no bounce; reduced motion collapses animations to short fades.
 
 import AppKit
 import SwiftUI
