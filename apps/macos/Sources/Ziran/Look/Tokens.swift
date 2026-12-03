@@ -52,21 +52,35 @@ public enum ZiranColor {
 
 /// Calm motion curves and durations matching cubic-bezier(.22, 1, .36, 1) from the boards.
 public enum ZiranMotion {
-    public static func ease(_ duration: Double = 0.45, reducedMotion: Bool = false) -> Animation {
+    /// Standard Wu Wei ease-out curve; collapses to a short fade when Reduce Motion is enabled.
+    public static func ease(_ duration: Double = 0.24, reducedMotion: Bool = false) -> Animation {
         if reducedMotion {
-            return .easeOut(duration: 0.14)
+            return .easeOut(duration: min(duration, 0.14))
         }
         return .timingCurve(0.22, 1.0, 0.36, 1.0, duration: duration)
     }
 
-    public static let threadSwitchDuration: Double = 0.45
-    public static let threadStagger: Double = 0.06
-    public static let sceneCrossFadeDuration: Double = 0.90
-    public static let columnFoldDuration: Double = 0.45
-    public static let popoverDuration: Double = 0.20
-    public static let foldDuration: Double = 0.75
-    public static let planStepDuration: Double = 0.70
-    public static let toggleDuration: Double = 0.45
+    public static let hoverDuration: Double = 0.15
+    public static let popoverDuration: Double = 0.18
+    public static let controlDuration: Double = 0.20
+    public static let sendStampDuration: Double = 0.22
+    public static let threadSwitchDuration: Double = 0.24
+    public static let foldDuration: Double = 0.26
+    public static let columnFoldDuration: Double = 0.28
+    public static let planStepDuration: Double = 0.30
+    public static let sceneCrossFadeDuration: Double = 0.35
+}
+
+/// Environment key reporting whether the host NSWindow is visible, un-miniaturized, and un-occluded.
+private struct WindowVisibleKey: EnvironmentKey {
+    static let defaultValue: Bool = true
+}
+
+public extension EnvironmentValues {
+    var isWindowVisible: Bool {
+        get { self[WindowVisibleKey.self] }
+        set { self[WindowVisibleKey.self] = newValue }
+    }
 }
 
 /// Appearance override persisted in settings; nil follows the Mac.

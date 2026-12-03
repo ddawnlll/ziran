@@ -121,22 +121,185 @@ final class VisualSnapshotTests: XCTestCase {
         try capture(SidebarView(appState: appState, renamingSession: .constant(nil)), size: CGSize(width: 260, height: 740), appearance: .aqua, to: outDir.appendingPathComponent("sidebar-day.png"))
         try capture(InspectorView(appState: appState, sessionID: s1.id), size: CGSize(width: 260, height: 740), appearance: .aqua, to: outDir.appendingPathComponent("inspector-day.png"))
 
-        // 6. Short <=10s motion clip (switching threads + switching into Plan)
-        var frames: [CGImage] = []
-        let seqView1 = MainWindowView(appState: appState)
-        for _ in 0..<4 {
-            if let cg = renderCGImage(seqView1, size: CGSize(width: 960, height: 620), appearance: .aqua) { frames.append(cg) }
+        // 6. Eight focused <=10s motion clips covering every design movement.
+        try recordClip(name: "clip-window-open", size: CGSize(width: 900, height: 520), appearance: .aqua, outDir: outDir) {
+            StartView(appState: appState)
+        } steps: { capture in
+            for _ in 0..<12 { try capture(0.05) }
         }
-        appState.threadSubView = .plan
-        for _ in 0..<4 {
-            if let cg = renderCGImage(seqView1, size: CGSize(width: 960, height: 620), appearance: .aqua) { frames.append(cg) }
-        }
-        settings.appearance = .dark
+
+        // Streaming clip: reasoning -> running tool + InkFlowLine -> tool_done diff -> text_delta -> turn_done (zero jump)
+        let streamSID = "jcode:stream-clip"
+        let streamSess = SessionSummary(id: streamSID, backendID: "jcode", title: "Stream smoothness check", status: "working", workingDir: "~/src/ziran", updatedAtMs: nowMs, agentLabel: "fox")
+        appState.sessions.insert(streamSess, at: 0)
+        var sRec = ThreadRecord(session: streamSess)
+        sRec.isAuthoritative = true
+        sRec.itemsByIndex[0] = HistoryItem(index: 0, role: "user", content: "Check reconnect backoff and keep framing clean.", preview: nil, byteLen: 46, stub: false, toolCallID: nil, toolName: nil, timestampMs: nowMs)
+        sRec.totalMessageCount = 1
+        appState.threads[streamSID] = sRec
+        appState.selectedSessionID = streamSID
         appState.threadSubView = .thread
-        for _ in 0..<4 {
-            if let cg = renderCGImage(seqView1, size: CGSize(width: 960, height: 620), appearance: .darkAqua) { frames.append(cg) }
+
+        try recordClip(name: "clip-streaming", size: CGSize(width: 820, height: 640), appearance: .aqua, outDir: outDir) {
+            ThreadView(appState: appState, sessionID: streamSID)
+                .background(ZiranColor.paper)
+        } steps: { capture in
+            try capture(0.06)
+            appState.applySessionEvent(SessionEvent(kind: "turn_started", sessionID: streamSID, turnID: "t-vis", operationID: nil, text: nil, callID: nil, toolName: nil, toolInput: nil, toolOutput: nil, error: nil, status: "working", title: nil, requestID: nil, description: nil, raw: nil, observedAtMs: nowMs), seq: 1)
+            appState.applySessionEvent(SessionEvent(kind: "reasoning_delta", sessionID: streamSID, turnID: "t-vis", operationID: nil, text: "Inspecting backoff timer and framing cap.", callID: nil, toolName: nil, toolInput: nil, toolOutput: nil, error: nil, status: nil, title: nil, requestID: nil, description: nil, raw: nil, observedAtMs: nowMs + 10), seq: 2)
+            for _ in 0..<5 { try capture(0.06) }
+            appState.applySessionEvent(SessionEvent(kind: "tool_start", sessionID: streamSID, turnID: "t-vis", operationID: nil, text: nil, callID: "tc-s1", toolName: "edit", toolInput: "Framing.swift", toolOutput: nil, error: nil, status: nil, title: nil, requestID: nil, description: nil, raw: nil, observedAtMs: nowMs + 20), seq: 3)
+            for _ in 0..<7 { try capture(0.06) }
+            let diffTxt = "--- a/Wire/Framing.swift\n+++ b/Wire/Framing.swift\n@@ -40,2 +40,3 @@\n-let timeout = 5\n+let timeout = 15\n+let retries = 3"
+            appState.applySessionEvent(SessionEvent(kind: "tool_done", sessionID: streamSID, turnID: "t-vis", operationID: nil, text: nil, callID: "tc-s1", toolName: "edit", toolInput: nil, toolOutput: diffTxt, error: nil, status: nil, title: nil, requestID: nil, description: nil, raw: nil, observedAtMs: nowMs + 30), seq: 4)
+            for _ in 0..<5 { try capture(0.06) }
+            for chunk in ["The backoff holds. ", "Missed frames replay in order ", "without shifting layout."] {
+                appState.applySessionEvent(SessionEvent(kind: "text_delta", sessionID: streamSID, turnID: "t-vis", operationID: nil, text: chunk, callID: nil, toolName: nil, toolInput: nil, toolOutput: nil, error: nil, status: nil, title: nil, requestID: nil, description: nil, raw: nil, observedAtMs: nowMs + 40), seq: nil)
+                for _ in 0..<4 { try capture(0.06) }
+            }
+            appState.applySessionEvent(SessionEvent(kind: "turn_done", sessionID: streamSID, turnID: "t-vis", operationID: nil, text: nil, callID: nil, toolName: nil, toolInput: nil, toolOutput: nil, error: nil, status: "done", title: nil, requestID: nil, description: nil, raw: nil, observedAtMs: nowMs + 50), seq: 5)
+            for _ in 0..<6 { try capture(0.06) }
         }
-        try writeAnimatedGIF(frames: frames, frameDelay: 0.45, to: outDir.appendingPathComponent("motion.gif"))
+
+        // Session switch clip: sidebar painting cross-fade + thread wash cross-fade
+        appState.settings.setScene(.peaks, for: s1.id, serverID: appState.settings.activeServerID)
+        appState.settings.setScene(.riders, for: s2.id, serverID: appState.settings.activeServerID)
+        appState.selectedSessionID = s1.id
+        try recordClip(name: "clip-session-switch", size: CGSize(width: 960, height: 640), appearance: .aqua, outDir: outDir) {
+            HStack(spacing: 0) {
+                SidebarView(appState: appState, renamingSession: .constant(nil)).frame(width: 260)
+                ZStack(alignment: .top) {
+                    ZiranColor.paper
+                    ThreadWashHeader(scene: appState.settings.scene(for: appState.selectedSessionID ?? s1.id, serverID: appState.settings.activeServerID))
+                    ThreadView(appState: appState, sessionID: appState.selectedSessionID ?? s1.id)
+                }
+            }
+        } steps: { capture in
+            for _ in 0..<5 { try capture(0.06) }
+            appState.selectedSessionID = s2.id
+            for _ in 0..<10 { try capture(0.06) }
+            appState.selectedSessionID = s1.id
+            for _ in 0..<8 { try capture(0.06) }
+        }
+
+        // Panels & sheets clip: Go-To palette (⌘K) open & close
+        appState.showGoToPalette = false
+        try recordClip(name: "clip-panels-sheets", size: CGSize(width: 960, height: 640), appearance: .aqua, outDir: outDir) {
+            ZStack {
+                ZiranColor.paper
+                ThreadView(appState: appState, sessionID: s1.id)
+                if appState.showGoToPalette {
+                    GoToPaletteView(appState: appState)
+                        .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                }
+            }
+            .animation(ZiranMotion.ease(ZiranMotion.popoverDuration), value: appState.showGoToPalette)
+        } steps: { capture in
+            for _ in 0..<4 { try capture(0.06) }
+            appState.showGoToPalette = true
+            for _ in 0..<10 { try capture(0.06) }
+            appState.showGoToPalette = false
+            for _ in 0..<6 { try capture(0.06) }
+        }
+
+        // Send & Stop clip: draft -> send -> active Stop button -> Stop clears cleanly
+        appState.settings.setDraft("Verify stop transition cleanly.", for: s1.id, serverID: appState.settings.activeServerID)
+        try recordClip(name: "clip-send-stop", size: CGSize(width: 820, height: 640), appearance: .aqua, outDir: outDir) {
+            ThreadView(appState: appState, sessionID: s1.id).background(ZiranColor.paper)
+        } steps: { capture in
+            for _ in 0..<4 { try capture(0.06) }
+            appState.threads[s1.id]?.activeTurnID = "t-stop-demo"
+            appState.settings.setDraft("", for: s1.id, serverID: appState.settings.activeServerID)
+            for _ in 0..<10 { try capture(0.06) }
+            appState.threads[s1.id]?.activeTurnID = nil
+            for _ in 0..<6 { try capture(0.06) }
+        }
+
+        // Connection status clip: connected -> reconnecting (calm pulse) -> error -> connected
+        try recordClip(name: "clip-connection-status", size: CGSize(width: 260, height: 480), appearance: .aqua, outDir: outDir) {
+            SidebarView(appState: appState, renamingSession: .constant(nil))
+        } steps: { capture in
+            appState.connectionStatus = .connected(.quic)
+            for _ in 0..<5 { try capture(0.07) }
+            appState.connectionStatus = .reconnecting("socket dropped")
+            for _ in 0..<10 { try capture(0.07) }
+            appState.connectionStatus = .connected(.quic)
+            for _ in 0..<5 { try capture(0.07) }
+        }
+
+        // Plan & Swarm clip: step progression + Swarm view
+        try recordClip(name: "clip-plan-swarm", size: CGSize(width: 820, height: 600), appearance: .aqua, outDir: outDir) {
+            ZStack {
+                ZiranColor.paper
+                if appState.threadSubView == .plan {
+                    PlanView(appState: appState, sessionID: s1.id)
+                } else {
+                    SwarmView(appState: appState, sessionID: s1.id)
+                }
+            }
+        } steps: { capture in
+            appState.threadSubView = .plan
+            for _ in 0..<6 { try capture(0.07) }
+            if var tr = appState.threads[s1.id], tr.planSteps.count >= 3 {
+                tr.planSteps[1].status = .done
+                tr.planSteps[1].elapsed = "done"
+                tr.planSteps[2].status = .active
+                tr.planSteps[2].elapsed = "working"
+                appState.threads[s1.id] = tr
+            }
+            for _ in 0..<8 { try capture(0.07) }
+            appState.threadSubView = .swarm
+            for _ in 0..<6 { try capture(0.07) }
+            appState.threadSubView = .thread
+        }
+
+        // Menu bar clip: permission card -> resolved in place
+        appState.threads[s1.id]?.pendingPermissions = [
+            PermissionPrompt(requestID: "perm-vis", sessionID: s1.id, toolName: "bash", description: "rm -rf target/debug/incremental")
+        ]
+        try recordClip(name: "clip-menubar", size: CGSize(width: 340, height: 420), appearance: .aqua, outDir: outDir) {
+            MenuBarView(appState: appState)
+        } steps: { capture in
+            for _ in 0..<8 { try capture(0.07) }
+            appState.threads[s1.id]?.pendingPermissions = []
+            for _ in 0..<8 { try capture(0.07) }
+        }
+    }
+
+    @MainActor
+    private func recordClip<V: View>(
+        name: String,
+        size: CGSize,
+        appearance: NSAppearance.Name,
+        outDir: URL,
+        @ViewBuilder content: () -> V,
+        steps: ((_ delay: TimeInterval) throws -> Void) throws -> Void
+    ) throws {
+        let host = NSHostingView(rootView: content().frame(width: size.width, height: size.height))
+        host.frame = NSRect(origin: .zero, size: size)
+        host.appearance = NSAppearance(named: appearance)
+        host.wantsLayer = true
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = NSAppearance(named: appearance)
+        window.contentView = host
+        window.displayIfNeeded()
+
+        var frames: [CGImage] = []
+        try steps { delay in
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(delay))
+            if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: rep)
+                if let cg = rep.cgImage { frames.append(cg) }
+            }
+        }
+        try writeAnimatedGIF(frames: frames, frameDelay: 0.08, to: outDir.appendingPathComponent("\(name).gif"))
     }
 
     @MainActor

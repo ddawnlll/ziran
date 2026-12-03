@@ -8,6 +8,7 @@ import SwiftUI
 public struct PlanView: View {
     @Bindable var appState: AppState
     public let sessionID: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(appState: AppState, sessionID: String) {
         self.appState = appState
@@ -83,7 +84,7 @@ public struct PlanView: View {
                     Capsule()
                         .fill(barColor(for: step.status))
                         .frame(height: 3.5)
-                        .animation(ZiranMotion.ease(ZiranMotion.planStepDuration), value: step.status)
+                        .animation(ZiranMotion.ease(ZiranMotion.planStepDuration, reducedMotion: reduceMotion), value: step.status)
                 }
             }
         }
@@ -145,6 +146,7 @@ public struct PlanView: View {
                 }
                 .padding(.vertical, 10)
                 .overlay(alignment: .bottom) { Rectangle().fill(ZiranColor.line.opacity(0.6)).frame(height: 1) }
+                .animation(ZiranMotion.ease(ZiranMotion.planStepDuration, reducedMotion: reduceMotion), value: step.status)
             }
         }
     }

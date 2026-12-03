@@ -9,6 +9,7 @@ public struct StartView: View {
     @Bindable var appState: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var serverInput: String = ""
     @State private var codeInput: String = ""
@@ -16,6 +17,7 @@ public struct StartView: View {
     @State private var showLinkField: Bool = false
     @State private var isWorking: Bool = false
     @State private var errorMessage: String?
+    @State private var didAppear: Bool = false
 
     public init(appState: AppState) {
         self.appState = appState
@@ -29,10 +31,17 @@ public struct StartView: View {
             HStack(spacing: 0) {
                 paintingStrip
                 formArea
+                    .opacity(didAppear ? 1 : 0)
+                    .offset(y: didAppear || reduceMotion ? 0 : 4)
             }
         }
         .frame(minWidth: 880, minHeight: 480)
         .modifier(WindowDragBehaviorModifier())
+        .onAppear {
+            withAnimation(ZiranMotion.ease(ZiranMotion.threadSwitchDuration, reducedMotion: reduceMotion)) {
+                didAppear = true
+            }
+        }
         .task {
             await appState.probeLocalAdapter()
         }

@@ -9,6 +9,7 @@ import SwiftUI
 public struct MenuBarView: View {
     @Bindable var appState: AppState
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(appState: AppState) {
         self.appState = appState
@@ -70,6 +71,8 @@ public struct MenuBarView: View {
                 footerActions
             }
             .padding(14)
+            .animation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion), value: waitingSessions.map(\.id))
+            .animation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion), value: workingSessions.map(\.id))
         }
         .frame(width: 340)
         .preferredColorScheme(appState.settings.appearance.colorScheme)
@@ -77,9 +80,7 @@ public struct MenuBarView: View {
 
     private var headerRow: some View {
         HStack {
-            Circle()
-                .fill(appState.connectionStatus.isConnected ? ZiranColor.green : ZiranColor.ink3.opacity(0.6))
-                .frame(width: 7, height: 7)
+            ConnectionStatusDot(status: appState.connectionStatus)
             Text(appState.serverName)
                 .font(ZiranFont.mono(11.5))
                 .foregroundStyle(ZiranColor.ink)

@@ -8,6 +8,7 @@ import SwiftUI
 public struct SwarmView: View {
     @Bindable var appState: AppState
     public let sessionID: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(appState: AppState, sessionID: String) {
         self.appState = appState
@@ -104,6 +105,7 @@ public struct SwarmView: View {
             .padding(.horizontal, 36)
             .padding(.top, 16)
             .padding(.bottom, 32)
+            .animation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion), value: record.swarmMessages.count)
         }
     }
 }

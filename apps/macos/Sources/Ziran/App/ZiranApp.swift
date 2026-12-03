@@ -33,8 +33,11 @@ struct ZiranApp: App {
             SettingsView(appState: appState)
         }
 
-        MenuBarExtra("Ziran", systemImage: "square.stack.3d.up") {
+        MenuBarExtra {
             MenuBarView(appState: appState)
+        } label: {
+            Image(nsImage: MenuBarTrigramIcon.makeTemplateImage())
+                .accessibilityLabel("Ziran")
         }
         .menuBarExtraStyle(.window)
     }

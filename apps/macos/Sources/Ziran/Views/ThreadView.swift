@@ -121,8 +121,9 @@ public struct ThreadView: View {
             Task { await appState.selectRelativeThread(offset: offset) }
         })
         .id(sessionID)
-        .transition(.opacity.combined(with: .offset(y: 6)))
+        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 5)))
         .animation(ZiranMotion.ease(ZiranMotion.threadSwitchDuration, reducedMotion: reduceMotion), value: sessionID)
+        .animation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion), value: record.activeTurnID != nil)
     }
 
     // MARK: - Header & Banners
@@ -280,22 +281,37 @@ public struct ThreadView: View {
             .padding(.top, 4)
 
         case "tool":
-            let name = item.toolName ?? "tool"
-            let parsed = ToolParser.parse(name: name, input: content, output: content)
-            let entry = ToolCallEntry(
-                id: item.toolCallID ?? "hist-\(item.index)",
-                name: name,
-                summary: parsed.summary,
-                input: "",
-                output: content,
-                meta: parsed.meta,
-                isDone: true,
-                presentation: parsed.presentation
-            )
-            ToolCallRowView(entry: entry)
+            let entry: ToolCallEntry = {
+                if let callID = item.toolCallID, let cached = record.toolsByCallID[callID] {
+                    return cached
+                }
+                let name = item.toolName ?? "tool"
+                let parsed = ToolParser.parse(name: name, input: content, output: content)
+                return ToolCallEntry(
+                    id: item.toolCallID ?? "hist-\(item.index)",
+                    name: name,
+                    summary: parsed.summary,
+                    input: "",
+                    output: content,
+                    meta: parsed.meta,
+                    isDone: true,
+                    presentation: parsed.presentation
+                )
+            }()
+            VStack(alignment: .leading, spacing: 6) {
+                if let reasoning = record.reasoningByIndex[item.index] {
+                    CompletedReasoningDisclosure(reasoning: reasoning)
+                }
+                ToolCallRowView(entry: entry)
+            }
 
         default:
-            WuMarkdownView(text: content)
+            VStack(alignment: .leading, spacing: 6) {
+                if let reasoning = record.reasoningByIndex[item.index] {
+                    CompletedReasoningDisclosure(reasoning: reasoning)
+                }
+                WuMarkdownView(text: content)
+            }
         }
     }
 
@@ -304,30 +320,51 @@ public struct ThreadView: View {
     @ViewBuilder
     private var liveTurnSection: some View {
         if !record.liveReasoningText.isEmpty {
-            DisclosureGroup(isExpanded: $showReasoning) {
-                Text(record.liveReasoningText)
-                    .font(ZiranFont.serif(14.5, italic: true))
-                    .foregroundStyle(ZiranColor.ink3)
-                    .padding(.leading, 12)
-                    .padding(.vertical, 6)
-                    .overlay(alignment: .leading) {
-                        Rectangle().fill(ZiranColor.ink3.opacity(0.45)).frame(width: 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Button {
+                    withAnimation(ZiranMotion.ease(ZiranMotion.foldDuration, reducedMotion: reduceMotion)) {
+                        showReasoning.toggle()
                     }
-            } label: {
-                Text(record.activeTurnID != nil ? "thinking…" : "thought")
-                    .font(ZiranFont.serif(14, italic: true))
-                    .foregroundStyle(ZiranColor.ink3)
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .trim(from: 0.08, to: 0.92)
+                            .stroke(ZiranColor.ink3, lineWidth: 1.4)
+                            .frame(width: 11, height: 11)
+                        Text(record.activeTurnID != nil ? "thinking…" : "thought")
+                            .font(ZiranFont.serif(14, italic: true))
+                            .foregroundStyle(ZiranColor.ink3)
+                        Text("›")
+                            .font(ZiranFont.mono(12))
+                            .foregroundStyle(ZiranColor.ink3)
+                            .rotationEffect(.degrees(showReasoning ? 90 : 0))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if showReasoning {
+                    Text(record.liveReasoningText)
+                        .font(ZiranFont.serif(14.5, italic: true))
+                        .foregroundStyle(ZiranColor.ink3)
+                        .textSelection(.enabled)
+                        .padding(.leading, 14)
+                        .padding(.vertical, 4)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(ZiranColor.ink3.opacity(0.4)).frame(width: 1.5)
+                        }
+                        .transition(.opacity)
+                }
             }
-            .tint(ZiranColor.ink3)
         }
 
         ForEach(record.liveTools) { tool in
             ToolCallRowView(entry: tool)
-                .transition(.move(edge: .leading).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: -4)))
         }
 
         if !record.liveAssistantText.isEmpty {
-            WuMarkdownView(text: record.liveAssistantText, isStreaming: record.activeTurnID != nil)
+            WuMarkdownView(text: record.liveAssistantText)
         } else if record.activeTurnID != nil && record.liveTools.isEmpty {
             HStack(spacing: 8) {
                 BrailleSpinnerView(color: ZiranColor.blue, size: 13)
@@ -335,6 +372,7 @@ public struct ThreadView: View {
                     .font(ZiranFont.serif(15, italic: true))
                     .foregroundStyle(ZiranColor.ink3)
             }
+            .transition(.opacity)
         }
     }
 
@@ -374,6 +412,7 @@ public struct ThreadView: View {
                         .background(ZiranColor.paper2.opacity(0.7), in: RoundedRectangle(cornerRadius: 7))
                     }
                     .buttonStyle(.plain)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                 }
 
                 sendStampButton
@@ -410,22 +449,9 @@ public struct ThreadView: View {
                 .frame(width: 36, height: 36)
                 .background(RoughSealShape().fill(ZiranColor.seal.opacity(isEmpty ? 0.5 : 1.0)))
                 .clipShape(RoundedRectangle(cornerRadius: 5))
-                .keyframeAnimator(initialValue: StampKeyframe(), trigger: sendPulse) { view, value in
-                    view
-                        .scaleEffect(value.scale)
-                        .rotationEffect(.degrees(value.rotation))
-                } keyframes: { _ in
-                    KeyframeTrack(\.scale) {
-                        SpringKeyframe(1.24, duration: 0.14)
-                        SpringKeyframe(0.95, duration: 0.16)
-                        SpringKeyframe(1.0, duration: 0.20)
-                    }
-                    KeyframeTrack(\.rotation) {
-                        LinearKeyframe(-10, duration: 0.12)
-                        LinearKeyframe(-2, duration: 0.16)
-                        LinearKeyframe(0, duration: 0.22)
-                    }
-                }
+                .scaleEffect(sendPulse && !reduceMotion ? 0.91 : 1.0)
+                .rotationEffect(.degrees(sendPulse && !reduceMotion ? -4 : 0))
+                .animation(ZiranMotion.ease(ZiranMotion.sendStampDuration, reducedMotion: reduceMotion), value: sendPulse)
         }
         .buttonStyle(.plain)
         .disabled(isEmpty)
@@ -435,7 +461,13 @@ public struct ThreadView: View {
     private func triggerSend() {
         let text = draftBinding.wrappedValue
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        sendPulse.toggle()
+        if !reduceMotion {
+            sendPulse = true
+            Task {
+                try? await Task.sleep(for: .milliseconds(110))
+                sendPulse = false
+            }
+        }
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         Task {
             await appState.sendPrompt(sessionID: sessionID, rawText: text)
@@ -443,9 +475,50 @@ public struct ThreadView: View {
     }
 }
 
-private struct StampKeyframe {
-    var scale: CGFloat = 1.0
-    var rotation: Double = 0.0
+/// Calm foldable reasoning block preserved after turn_done ("thought for 4s ›").
+private struct CompletedReasoningDisclosure: View {
+    let reasoning: CompletedReasoning
+    @State private var isExpanded: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(ZiranMotion.ease(ZiranMotion.foldDuration, reducedMotion: reduceMotion)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Circle()
+                        .trim(from: 0.08, to: 0.92)
+                        .stroke(ZiranColor.ink3, lineWidth: 1.4)
+                        .frame(width: 11, height: 11)
+                    Text("thought for \(reasoning.durationSeconds)s")
+                        .font(ZiranFont.serif(14, italic: true))
+                        .foregroundStyle(ZiranColor.ink3)
+                    Text("›")
+                        .font(ZiranFont.mono(12))
+                        .foregroundStyle(ZiranColor.ink3)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                Text(reasoning.text)
+                    .font(ZiranFont.serif(14.5, italic: true))
+                    .foregroundStyle(ZiranColor.ink3)
+                    .textSelection(.enabled)
+                    .padding(.leading, 14)
+                    .padding(.vertical, 4)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(ZiranColor.ink3.opacity(0.4)).frame(width: 1.5)
+                    }
+                    .transition(.opacity)
+            }
+        }
+    }
 }
 
 // MARK: - Tool Call & Diff Card
@@ -453,11 +526,12 @@ private struct StampKeyframe {
 private struct ToolCallRowView: View {
     let entry: ToolCallEntry
     @State private var expanded: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                withAnimation(ZiranMotion.ease(ZiranMotion.foldDuration)) {
+                withAnimation(ZiranMotion.ease(ZiranMotion.foldDuration, reducedMotion: reduceMotion)) {
                     expanded.toggle()
                 }
             } label: {
@@ -466,9 +540,11 @@ private struct ToolCallRowView: View {
                         Circle()
                             .stroke(ZiranColor.seal, lineWidth: 1.5)
                             .frame(width: 13, height: 13)
+                            .transition(.opacity)
                     } else {
                         BrailleSpinnerView(color: ZiranColor.blue, size: 12)
                             .frame(width: 13)
+                            .transition(.opacity)
                     }
 
                     Text(entry.name)
@@ -486,7 +562,7 @@ private struct ToolCallRowView: View {
                     if !entry.isDone {
                         Text(entry.startedAt, style: .timer)
                             .font(ZiranFont.mono(11))
-                            .foregroundStyle(ZiranColor.ink3)
+                            .foregroundStyle(ZiranColor.blue)
                             .contentTransition(.numericText())
                     } else if !entry.meta.isEmpty {
                         Text(entry.meta)
@@ -497,6 +573,12 @@ private struct ToolCallRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            if !entry.isDone {
+                InkFlowLine()
+                    .padding(.leading, 23)
+                    .transition(.opacity)
+            }
 
             switch entry.presentation {
             case .diff(let diff):
@@ -726,7 +808,6 @@ private struct PermissionPromptCard: View {
 
 private struct WuMarkdownView: View {
     let text: String
-    var isStreaming: Bool = false
 
     private enum Segment: Identifiable {
         case prose(id: Int, text: String)
@@ -789,13 +870,13 @@ private struct WuMarkdownView: View {
                         options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
                     ) {
                         Text(attr)
-                            .font(ZiranFont.serif(16.5, italic: isStreaming))
+                            .font(ZiranFont.serif(16.5))
                             .foregroundStyle(ZiranColor.ink)
                             .lineSpacing(5)
                             .textSelection(.enabled)
                     } else {
                         Text(block)
-                            .font(ZiranFont.serif(16.5, italic: isStreaming))
+                            .font(ZiranFont.serif(16.5))
                             .foregroundStyle(ZiranColor.ink)
                             .lineSpacing(5)
                             .textSelection(.enabled)

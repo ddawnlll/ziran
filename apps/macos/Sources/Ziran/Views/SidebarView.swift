@@ -51,21 +51,41 @@ public struct SidebarView: View {
         .background(ZiranColor.side.ignoresSafeArea())
     }
 
-    /// Server status indicator and registered backend names (`jcode · pu`).
+    /// Server status indicator, registered backend names, and calm inline reconnect status when offline.
     private var serverRow: some View {
-        HStack(spacing: 7) {
-            Circle()
-                .fill(appState.connectionStatus.isConnected ? ZiranColor.green : ZiranColor.seal.opacity(0.5))
-                .frame(width: 7, height: 7)
-            Text(appState.serverName)
-                .font(ZiranFont.mono(11.5))
-                .foregroundStyle(ZiranColor.ink)
-                .lineLimit(1)
-            Spacer()
-            Text(appState.backends.map(\.id).joined(separator: " · "))
-                .font(ZiranFont.mono(10.5))
-                .foregroundStyle(ZiranColor.ink3)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                ConnectionStatusDot(status: appState.connectionStatus)
+                Text(appState.serverName)
+                    .font(ZiranFont.mono(11.5))
+                    .foregroundStyle(ZiranColor.ink)
+                    .lineLimit(1)
+                    .help(appState.serverName)
+                Spacer()
+                Text(appState.backends.map(\.id).joined(separator: " · "))
+                    .font(ZiranFont.mono(10.5))
+                    .foregroundStyle(ZiranColor.ink3)
+            }
+
+            if !appState.connectionStatus.isConnected && appState.activeServer != nil {
+                HStack(spacing: 6) {
+                    Text(appState.connectionStatus.statusText)
+                        .font(ZiranFont.serif(12.5, italic: true))
+                        .foregroundStyle(ZiranColor.ink3)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("reconnect") {
+                        Task { await appState.reconnectActiveServer() }
+                    }
+                    .buttonStyle(.plain)
+                    .font(ZiranFont.mono(10))
+                    .foregroundStyle(ZiranColor.seal)
+                    .underline()
+                }
+                .transition(.opacity)
+            }
         }
+        .animation(ZiranMotion.ease(ZiranMotion.controlDuration), value: appState.connectionStatus)
         .help(appState.connectionStatus.statusText)
     }
 

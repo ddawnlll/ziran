@@ -159,11 +159,12 @@ public struct SendArrowShape: Shape {
     }
 }
 
-/// Minimal braille spinner driven by TimelineView only while active and not reduced-motion.
+/// Minimal braille spinner driven by TimelineView only while visible, active, and not reduced-motion.
 public struct BrailleSpinnerView: View {
     private static let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.isWindowVisible) private var isWindowVisible
 
     public let color: Color
     public let size: CGFloat
@@ -174,7 +175,7 @@ public struct BrailleSpinnerView: View {
     }
 
     public var body: some View {
-        if reduceMotion || controlActiveState == .inactive {
+        if reduceMotion || !isWindowVisible || controlActiveState == .inactive {
             Text("⠋")
                 .font(ZiranFont.mono(size))
                 .foregroundStyle(color)
@@ -186,6 +187,120 @@ public struct BrailleSpinnerView: View {
                     .foregroundStyle(color)
             }
         }
+    }
+}
+
+/// Subtle hairline ink flow indicator shown beneath a running tool call; halts when hidden or reduced-motion.
+public struct InkFlowLine: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.isWindowVisible) private var isWindowVisible
+
+    public init() {}
+
+    public var body: some View {
+        GeometryReader { geo in
+            let w = max(geo.size.width, 1)
+            let animate = !reduceMotion && isWindowVisible && controlActiveState != .inactive
+            ZStack(alignment: .leading) {
+                Capsule().fill(ZiranColor.line.opacity(0.6))
+                if animate {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                        let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
+                        let barW = max(36, w * 0.28)
+                        let x = -barW + (w + barW) * phase
+                        Capsule()
+                            .fill(ZiranColor.blue.opacity(0.75))
+                            .frame(width: barW)
+                            .offset(x: x)
+                    }
+                } else {
+                    Capsule()
+                        .fill(ZiranColor.blue.opacity(0.55))
+                        .frame(width: w * 0.35)
+                }
+            }
+        }
+        .frame(height: 1.5)
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}
+
+/// Calm connection indicator dot that breathes gently only while connecting/reconnecting and window is visible.
+public struct ConnectionStatusDot: View {
+    public let status: ConnectionStatus
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.isWindowVisible) private var isWindowVisible
+
+    public init(status: ConnectionStatus) {
+        self.status = status
+    }
+
+    private var dotColor: Color {
+        switch status {
+        case .connected: return ZiranColor.green
+        case .connecting, .reconnecting: return ZiranColor.blue
+        case .error: return ZiranColor.seal
+        case .disconnected: return ZiranColor.ink3.opacity(0.55)
+        }
+    }
+
+    private var isTransitioning: Bool {
+        switch status {
+        case .connecting, .reconnecting: return true
+        default: return false
+        }
+    }
+
+    public var body: some View {
+        let shouldPulse = isTransitioning && !reduceMotion && isWindowVisible && controlActiveState != .inactive
+        Group {
+            if shouldPulse {
+                TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    let alpha = 0.4 + 0.6 * ((sin(t * (.pi * 1.1)) + 1.0) * 0.5)
+                    Circle()
+                        .fill(dotColor)
+                        .opacity(alpha)
+                }
+            } else {
+                Circle().fill(dotColor)
+            }
+        }
+        .frame(width: 7, height: 7)
+        .animation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion), value: status)
+    }
+}
+
+/// Renders a crisp template NSImage of the Ziran trigram mark for the macOS menu bar item.
+public enum MenuBarTrigramIcon {
+    /// Creates an 18x18 template NSImage drawing three calm trigram bars (1-0-1, fox seal).
+    @MainActor
+    public static func makeTemplateImage() -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        let img = NSImage(size: size, flipped: false) { _ in
+            NSColor.labelColor.setStroke()
+            let path = NSBezierPath()
+            path.lineWidth = 1.9
+            path.lineCapStyle = .round
+            // Top solid bar
+            path.move(to: NSPoint(x: 3.0, y: 13.5))
+            path.line(to: NSPoint(x: 15.0, y: 13.5))
+            // Middle broken bar
+            path.move(to: NSPoint(x: 3.0, y: 9.0))
+            path.line(to: NSPoint(x: 7.4, y: 9.0))
+            path.move(to: NSPoint(x: 10.6, y: 9.0))
+            path.line(to: NSPoint(x: 15.0, y: 9.0))
+            // Bottom solid bar
+            path.move(to: NSPoint(x: 3.0, y: 4.5))
+            path.line(to: NSPoint(x: 15.0, y: 4.5))
+            path.stroke()
+            return true
+        }
+        img.isTemplate = true
+        return img
     }
 }
 
