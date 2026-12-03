@@ -94,33 +94,44 @@ public final class AdapterClient: @unchecked Sendable {
     /// Connects to `endpoint` using `token`, trying QUIC first and falling back silently to WebSocket on failure.
     public func connect(endpoint: ServerEndpoint, token: String, preferWebSocket: Bool = false) async throws -> (HelloResponse, TransportKind) {
         disconnect()
-        lock.lock()
-        self.endpoint = endpoint
-        self.token = token
-        lock.unlock()
+        lock.withLock {
+            self.endpoint = endpoint
+            self.token = token
+        }
 
-        let callbacks = TransportCallbacks(
-            onEvent: { [weak self] env in
-                self?.onEvent?(env)
-            },
-            onDisconnect: { [weak self] err in
-                self?.onDisconnect?(err)
-            }
-        )
+        final class WeakTransportBox: @unchecked Sendable {
+            weak var value: (any WireTransport)?
+        }
+
+        /// Forwards callbacks only while `box.value` remains the installed active transport.
+        func makeCallbacks(for box: WeakTransportBox) -> TransportCallbacks {
+            TransportCallbacks(
+                onEvent: { [weak self] env in
+                    guard let self, let candidate = box.value else { return }
+                    let isActive = self.lock.withLock { self.transport === candidate }
+                    if isActive { self.onEvent?(env) }
+                },
+                onDisconnect: { [weak self] err in
+                    guard let self, let candidate = box.value else { return }
+                    let isActive = self.lock.withLock { self.transport === candidate }
+                    if isActive { self.onDisconnect?(err) }
+                }
+            )
+        }
 
         if !preferWebSocket {
+            let quicBox = WeakTransportBox()
             let quic = QUICTransport(
                 host: endpoint.host,
                 port: UInt16(clamping: endpoint.quicPort),
                 allowSelfSigned: true,
                 connectTimeoutSeconds: 2.5,
-                callbacks: callbacks
+                callbacks: makeCallbacks(for: quicBox)
             )
+            quicBox.value = quic
             do {
                 let hello = try await quic.connect(token: token)
-                lock.lock()
-                self.transport = quic
-                lock.unlock()
+                lock.withLock { self.transport = quic }
                 return (hello, .quic)
             } catch {
                 quic.close()
@@ -132,12 +143,12 @@ public final class AdapterClient: @unchecked Sendable {
         guard let wsURL = endpoint.wsURL else {
             throw TransportError.invalidEndpoint
         }
-        let ws = WebSocketTransport(wsURL: wsURL, callbacks: callbacks)
+        let wsBox = WeakTransportBox()
+        let ws = WebSocketTransport(wsURL: wsURL, callbacks: makeCallbacks(for: wsBox))
+        wsBox.value = ws
         do {
             let hello = try await ws.connect(token: token)
-            lock.lock()
-            self.transport = ws
-            lock.unlock()
+            lock.withLock { self.transport = ws }
             return (hello, .webSocket)
         } catch {
             ws.close()
@@ -147,10 +158,11 @@ public final class AdapterClient: @unchecked Sendable {
 
     /// Closes the underlying transport without cancelling remote agent sessions.
     public func disconnect() {
-        lock.lock()
-        let current = transport
-        transport = nil
-        lock.unlock()
+        let current = lock.withLock { () -> WireTransport? in
+            let existing = transport
+            transport = nil
+            return existing
+        }
         current?.close()
     }
 
@@ -186,11 +198,10 @@ public final class AdapterClient: @unchecked Sendable {
         operationID: String? = nil,
         payload: [String: JSONValue] = [:]
     ) async throws -> Envelope {
-        lock.lock()
-        let active = transport
-        requestCounter &+= 1
-        let id = "mac-\(requestCounter)"
-        lock.unlock()
+        let (active, id): (WireTransport?, String) = lock.withLock {
+            requestCounter &+= 1
+            return (transport, "mac-\(requestCounter)")
+        }
 
         guard let active else {
             throw TransportError.notConnected

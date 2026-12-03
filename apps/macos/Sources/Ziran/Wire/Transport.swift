@@ -320,6 +320,7 @@ public final class QUICTransport: WireTransport, @unchecked Sendable {
         cont?.resume(throwing: error)
     }
 
+    /// Fails in-flight continuations, tears down the QUIC group, and notifies disconnect once.
     private func notifyDisconnect(_ err: Error?) {
         lock.lock()
         let wasClosed = closed
@@ -328,10 +329,18 @@ public final class QUICTransport: WireTransport, @unchecked Sendable {
         }
         let pending = pendingReplies
         pendingReplies.removeAll()
+        let grp = group
+        group = nil
+        controlStream = nil
+        sessionStream = nil
+        historyStream = nil
+        metadataStream = nil
         lock.unlock()
+
         for (_, cont) in pending {
             cont.resume(throwing: err ?? TransportError.cancelled)
         }
+        grp?.cancel()
         if !wasClosed {
             callbacks.onDisconnect(err)
         }
@@ -610,6 +619,7 @@ public final class WebSocketTransport: NSObject, WireTransport, URLSessionWebSoc
         cont?.resume(throwing: error)
     }
 
+    /// Tears down the URLSession (breaking its strong delegate reference) and notifies disconnect once.
     private func handleDisconnect(_ err: Error?) {
         lock.lock()
         let wasClosed = closed
@@ -618,12 +628,18 @@ public final class WebSocketTransport: NSObject, WireTransport, URLSessionWebSoc
         pendingReplies.removeAll()
         let cc = connectCont
         connectCont = nil
+        let wsTask = task
+        let urlSess = session
+        task = nil
+        session = nil
         lock.unlock()
 
         cc?.resume(throwing: err ?? TransportError.connectionFailed("websocket closed"))
         for (_, cont) in pending {
             cont.resume(throwing: err ?? TransportError.cancelled)
         }
+        wsTask?.cancel(with: .goingAway, reason: nil)
+        urlSess?.invalidateAndCancel()
         if !wasClosed {
             callbacks.onDisconnect(err)
         }
@@ -639,9 +655,16 @@ public final class WebSocketTransport: NSObject, WireTransport, URLSessionWebSoc
         cc?.resume()
     }
 
+    public func urlSession(
+        _ session: URLSession,
+        webSocketTask: URLSessionWebSocketTask,
+        didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
+        reason: Data?
+    ) {
+        handleDisconnect(nil)
+    }
+
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error {
-            handleDisconnect(error)
-        }
+        handleDisconnect(error)
     }
 }
