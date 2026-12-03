@@ -21,7 +21,7 @@ apps/macos/
     App/                    # Entry point, WindowGroup, MenuBarExtra, Commands, UNUserNotification
     Wire/                   # Framing (+gzip), QUIC (0x01..0x04), WebSocket fallback, Envelope, Pairing, LocalAdapterLauncher
     State/                  # Single source of truth: sessions, threads, send queue, plan, swarm, settings
-    Views/                  # One file per screen/surface (Main, Sidebar, Thread, Plan, Swarm, Start, Settings, MenuBar, Palette, Brush, Unavailable)
+    Views/                  # One file per screen/surface (Main, Sidebar, Thread, Markdown, Plan, Swarm, Start, Settings, MenuBar, Palette, Brush, Unavailable)
     Look/                   # Colour tokens, typography, motion curves, trigram seals, paper grain
   Tests/ZiranTests/         # Unit tests + live adapter-v5 integration tests
 ```

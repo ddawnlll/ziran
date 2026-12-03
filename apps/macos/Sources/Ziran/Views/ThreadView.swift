@@ -15,6 +15,8 @@ public struct ThreadView: View {
     @State private var sendPulse: Bool = false
     @State private var showReasoning: Bool = false
     @State private var isNearBottom: Bool = true
+    @State private var topIndex: Int?
+    @State private var pendingRestore: Int?
     @State private var viewportRequestTask: Task<Void, Never>?
 
     public init(appState: AppState, sessionID: String) {
@@ -130,34 +132,53 @@ public struct ThreadView: View {
                             Color.clear
                                 .frame(height: 8)
                                 .id("bottom")
-                                .onAppear { isNearBottom = true }
+                                .onAppear {
+                                    isNearBottom = true
+                                    appState.savedScrollIndex[sessionID] = nil
+                                }
                                 .onDisappear { isNearBottom = false }
                         }
+                        .scrollTargetLayout()
                         .frame(maxWidth: 760, alignment: .leading)
                         .padding(.horizontal, 36)
                         .padding(.vertical, 10)
                         .frame(maxWidth: .infinity)
                     }
-
-                    if !isNearBottom && record.activeTurnID != nil {
-                        Button {
-                            withAnimation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion)) {
-                                proxy.scrollTo("bottom", anchor: .bottom)
-                            }
-                        } label: {
-                            Text("jump to latest ↓")
-                                .font(ZiranFont.mono(10.5))
-                                .foregroundStyle(ZiranColor.ink)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .background(ZiranColor.panel, in: Capsule())
-                                .overlay(Capsule().stroke(ZiranColor.line, lineWidth: 1))
-                        }
-                        .buttonStyle(WuPressButtonStyle())
-                        .padding(.bottom, 10)
-                        .transition(.opacity)
+                    .defaultScrollAnchor(.bottom)
+                    .scrollPosition(id: $topIndex, anchor: .top)
+                    .onChange(of: topIndex) { _, top in
+                        if !isNearBottom, let top { appState.savedScrollIndex[sessionID] = top }
                     }
+
+                    Group {
+                        if !isNearBottom && !isThreadEmpty {
+                            Button {
+                                withAnimation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion)) {
+                                    proxy.scrollTo("bottom", anchor: .bottom)
+                                }
+                            } label: {
+                                Text(record.activeTurnID != nil ? "new output ↓" : "jump to latest ↓")
+                                    .font(ZiranFont.mono(10.5))
+                                    .foregroundStyle(ZiranColor.ink)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 5)
+                                    .background(ZiranColor.panel, in: Capsule())
+                                    .overlay(Capsule().stroke(ZiranColor.line, lineWidth: 1))
+                            }
+                            .buttonStyle(WuPressButtonStyle())
+                            .padding(.bottom, 10)
+                            .transition(.opacity)
+                        }
+                    }
+                    .animation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion), value: isNearBottom)
                 }
+                .onAppear {
+                    pendingRestore = appState.savedScrollIndex[sessionID]
+                    isNearBottom = pendingRestore == nil
+                    restoreOrFollow(proxy)
+                }
+                .onChange(of: record.orderedIndices.count) { _, _ in restoreOrFollow(proxy) }
+                .onChange(of: record.pendingPermissions.count) { _, _ in restoreOrFollow(proxy) }
                 .onChange(of: appState.pendingScrollTarget?.index) { _, targetIdx in
                     guard let target = appState.pendingScrollTarget, target.sessionID == sessionID else { return }
                     withAnimation(ZiranMotion.ease(ZiranMotion.columnFoldDuration, reducedMotion: reduceMotion)) {
@@ -195,9 +216,17 @@ public struct ThreadView: View {
             Task { await appState.selectRelativeThread(offset: offset) }
         })
         .id(sessionID)
-        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 5)))
-        .animation(ZiranMotion.ease(ZiranMotion.threadSwitchDuration, reducedMotion: reduceMotion), value: sessionID)
-        .animation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion), value: record.activeTurnID != nil)
+    }
+
+    /// Restores where the user left this thread, otherwise keeps the newest content in view while they are at the bottom.
+    private func restoreOrFollow(_ proxy: ScrollViewProxy) {
+        if let target = pendingRestore {
+            guard record.orderedIndices.contains(target) else { return }
+            pendingRestore = nil
+            proxy.scrollTo(target, anchor: .top)
+        } else if isNearBottom {
+            proxy.scrollTo("bottom", anchor: .bottom)
+        }
     }
 
     // MARK: - Header & Banners
@@ -364,12 +393,7 @@ public struct ThreadView: View {
                 Text("\(item.index + 1)›")
                     .font(ZiranFont.mono(12))
                     .foregroundStyle(ZiranColor.seal)
-                Text(content)
-                    .font(ZiranFont.serif(17))
-                    .foregroundStyle(ZiranColor.ink)
-                    .lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                WuMarkdownView(text: content, baseFontSize: 17)
             }
             .padding(.top, 4)
 
@@ -516,6 +540,8 @@ public struct ThreadView: View {
 
                 sendStampButton
             }
+            // Scoped here (not on the whole thread) so turn start/end never animates the transcript layout.
+            .animation(ZiranMotion.ease(ZiranMotion.controlDuration, reducedMotion: reduceMotion), value: record.activeTurnID != nil)
 
             HStack {
                 Text("\(appState.serverName) · \(record.session.workingDir ?? "~")")
@@ -964,138 +990,6 @@ private struct PermissionPromptCard: View {
         } else {
             btn
         }
-    }
-}
-
-// MARK: - Lightweight Markdown View (EB Garamond prose + JetBrains Mono code blocks)
-
-private struct WuMarkdownView: View {
-    let text: String
-
-    private enum Segment: Identifiable {
-        case prose(id: Int, text: String)
-        case code(id: Int, lang: String, code: String)
-
-        var id: Int {
-            switch self {
-            case .prose(let id, _): return id
-            case .code(let id, _, _): return id
-            }
-        }
-    }
-
-    private var segments: [Segment] {
-        var result: [Segment] = []
-        var buffer: [String] = []
-        var codeBuffer: [String] = []
-        var inCode = false
-        var codeLang = ""
-        var nextID = 0
-
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
-            if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
-                if inCode {
-                    result.append(.code(id: nextID, lang: codeLang, code: codeBuffer.joined(separator: "\n")))
-                    nextID += 1
-                    codeBuffer.removeAll()
-                    codeLang = ""
-                    inCode = false
-                } else {
-                    if !buffer.isEmpty {
-                        result.append(.prose(id: nextID, text: buffer.joined(separator: "\n")))
-                        nextID += 1
-                        buffer.removeAll()
-                    }
-                    codeLang = String(line.trimmingCharacters(in: .whitespaces).dropFirst(3))
-                    inCode = true
-                }
-            } else if inCode {
-                codeBuffer.append(line)
-            } else {
-                buffer.append(line)
-            }
-        }
-        if inCode && !codeBuffer.isEmpty {
-            result.append(.code(id: nextID, lang: codeLang, code: codeBuffer.joined(separator: "\n")))
-        } else if !buffer.isEmpty {
-            result.append(.prose(id: nextID, text: buffer.joined(separator: "\n")))
-        }
-        return result
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(segments) { seg in
-                switch seg {
-                case .prose(_, let block):
-                    if let attr = try? AttributedString(
-                        markdown: block,
-                        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-                    ) {
-                        Text(attr)
-                            .font(ZiranFont.serif(16.5))
-                            .foregroundStyle(ZiranColor.ink)
-                            .lineSpacing(5)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                    } else {
-                        Text(block)
-                            .font(ZiranFont.serif(16.5))
-                            .foregroundStyle(ZiranColor.ink)
-                            .lineSpacing(5)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                    }
-
-                case .code(_, let lang, let code):
-                    CodeBlockCard(lang: lang, code: code)
-                }
-            }
-        }
-    }
-}
-
-/// Code block card with horizontal scrolling and brief "copied" feedback.
-private struct CodeBlockCard: View {
-    let lang: String
-    let code: String
-    @State private var copied: Bool = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(lang.isEmpty ? "code" : lang)
-                    .font(ZiranFont.mono(10.5))
-                    .foregroundStyle(ZiranColor.ink3)
-                Spacer()
-                Button(copied ? "copied" : "copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(code, forType: .string)
-                    copied = true
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(1400))
-                        copied = false
-                    }
-                }
-                .buttonStyle(WuPressButtonStyle())
-                .font(ZiranFont.mono(10.5))
-                .foregroundStyle(copied ? ZiranColor.green : ZiranColor.seal)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .overlay(alignment: .bottom) { Rectangle().fill(ZiranColor.line).frame(height: 1) }
-
-            ScrollView(.horizontal) {
-                Text(code)
-                    .font(ZiranFont.mono(12))
-                    .foregroundStyle(ZiranColor.ink)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .textSelection(.enabled)
-                    .padding(12)
-            }
-        }
-        .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
     }
 }
 

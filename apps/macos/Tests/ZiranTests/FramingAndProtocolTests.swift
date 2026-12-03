@@ -200,4 +200,53 @@ final class FramingAndProtocolTests: XCTestCase {
         await state.reconnectActiveServer()
         XCTAssertTrue(state.showStartSheet)
     }
+
+    @MainActor
+    func testMarkdownAndLatexParsingAndRendering() {
+        let md = """
+        # Heading One
+        > Quoted insight with $E = mc^2$ and \\(a_i + b^2\\).
+
+        - First item with **bold** and `$HOME`
+        2. Second item costing $100 or $25.50
+
+        | Name | Value |
+        | --- | --- |
+        | $\\alpha$ | $1/2$ |
+
+        $$
+        \\frac{a + b}{c} = \\sqrt{x^2 + y^2}
+        $$
+
+        ```swift
+        let x = 1
+        ```
+
+        ---
+        """
+        let blocks = WuMarkdownParser.parseBlocks(md)
+        XCTAssertTrue(blocks.contains(where: { if case .heading(_, 1, "Heading One") = $0 { return true }; return false }))
+        XCTAssertTrue(blocks.contains(where: { if case .blockquote = $0 { return true }; return false }))
+        XCTAssertTrue(blocks.contains(where: { if case .listItem(_, false, "·", 0, _) = $0 { return true }; return false }))
+        XCTAssertTrue(blocks.contains(where: { if case .listItem(_, true, "2.", 0, _) = $0 { return true }; return false }))
+        XCTAssertTrue(blocks.contains(where: { if case .table(_, ["Name", "Value"], _) = $0 { return true }; return false }))
+        XCTAssertTrue(blocks.contains(where: { if case .mathBlock(_, let l) = $0 { return l.contains("\\frac") }; return false }))
+        XCTAssertTrue(blocks.contains(where: { if case .code(_, "swift", "let x = 1") = $0 { return true }; return false }))
+        XCTAssertTrue(blocks.contains(where: { if case .rule = $0 { return true }; return false }))
+
+        let inlineSpans = WuMarkdownParser.parseInlineSpans("Pay $100 for `$HOME` and solve $x^2 + \\alpha$ or \\(\\beta_1\\).")
+        XCTAssertEqual(inlineSpans, [
+            .text("Pay $100 for `$HOME` and solve "),
+            .math("x^2 + \\alpha"),
+            .text(" or "),
+            .math("\\beta_1"),
+            .text(".")
+        ])
+
+        XCTAssertEqual(WuMathFormatter.toPlainText("\\frac{a}{b} + \\sqrt{x} \\le \\infty"), "(a)/(b) + √(x) ≤ ∞")
+
+        let host = NSHostingView(rootView: WuMarkdownView(text: md).frame(width: 640))
+        host.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(host.fittingSize.height, 100)
+    }
 }

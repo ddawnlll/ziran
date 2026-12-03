@@ -56,7 +56,7 @@ final class LiveAdapterIntegrationTests: XCTestCase {
             throw XCTSkip("go build failed for adapter-v5")
         }
 
-        let base = 27000 + Int.random(in: 100..<900)
+        let base = 29000 + Int.random(in: 100..<900)
         httpPort = base
         quicPort = base + 1
 
@@ -235,7 +235,7 @@ final class LiveAdapterIntegrationTests: XCTestCase {
     /// Verifies "Use local" automatically finds/starts ziran-adapter-v5 when nothing is listening, pairs, and self-heals a stale token.
     @MainActor
     func testConnectLocalAdapterAutoStartsAndHealsStaleToken() async throws {
-        let base = 28000 + Int.random(in: 100..<900)
+        let base = 31000 + Int.random(in: 100..<900)
         let autoHTTP = base
         let autoQUIC = base + 1
         let probeEp = ServerEndpoint(id: "probe-auto", name: "localhost", host: "localhost", httpPort: autoHTTP, quicPort: autoQUIC, isLocal: true)
@@ -641,5 +641,52 @@ final class LiveAdapterIntegrationTests: XCTestCase {
         state.applySessionEvent(SessionEvent(kind: "turn_stopped", sessionID: sid, turnID: "t2", operationID: nil, text: nil, callID: nil, toolName: nil, toolInput: nil, toolOutput: nil, error: nil, status: "stopped", title: nil, requestID: nil, description: nil, raw: nil, observedAtMs: 5), seq: 5)
         XCTAssertTrue(state.threads[sid]?.pendingPermissions.isEmpty == true)
         XCTAssertEqual(state.threads[sid]?.visualState, .resting)
+    }
+
+    /// Opt-in live verification against the user's running local adapter on 127.0.0.1:7644.
+    @MainActor
+    func testLiveLocal7644NewThreadMarkdownAndLatexWhenRequested() async throws {
+        guard ProcessInfo.processInfo.environment["ZIRAN_LIVE_LOCAL_THREAD"] == "1" else {
+            throw XCTSkip("ZIRAN_LIVE_LOCAL_THREAD not set")
+        }
+        let suiteName = "ziran.live7644.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let state = AppState(
+            settings: SettingsStore(defaults: defaults, keyPrefix: "l7644."),
+            credentials: CredentialStore(fallbackDir: tempRoot.appendingPathComponent("creds-7644"))
+        )
+        try await state.connectLocalAdapter(httpPort: 7644, quicPort: 7645, autoStart: true)
+        XCTAssertTrue(state.connectionStatus.isConnected)
+        guard let backendID = state.backends.first(where: { $0.healthy })?.id ?? state.backends.first?.id else {
+            XCTFail("No backends on local adapter")
+            return
+        }
+
+        await state.createSession(backendID: backendID, title: "Markdown & LaTeX verification", workingDir: nil)
+        let sid = try XCTUnwrap(state.selectedSessionID)
+        let prompt = """
+        Reply briefly with:
+        # Heading
+        - Bullet with **bold** and `code`
+        Inline math $E = mc^2$ and $\\alpha_i + \\beta^2$.
+        $$\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$
+        """
+        await state.sendPrompt(sessionID: sid, rawText: prompt)
+
+        var finished = false
+        for _ in 0..<120 {
+            if let tr = state.threads[sid], tr.visualState != .working && tr.itemsByIndex.count >= 2 {
+                finished = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        let tr = try XCTUnwrap(state.threads[sid])
+        let replyText = tr.itemsByIndex.values.filter { $0.role == "assistant" }.compactMap { $0.content }.joined(separator: "\n")
+        print("LIVE_LOCAL_THREAD_ID=\(sid) finished=\(finished) replyLen=\(replyText.count)")
+        XCTAssertFalse(tr.itemsByIndex.isEmpty)
+        state.disconnect()
     }
 }
