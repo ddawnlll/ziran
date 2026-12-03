@@ -203,5 +203,20 @@ final class LiveAdapterIntegrationTests: XCTestCase {
         // Duplicate seq 2 must be ignored.
         state.applySessionEvent(ev2, seq: 2)
         XCTAssertEqual(state.threads["jcode:s1"]?.liveAssistantText, "Hello")
+
+        // Verify expectedTurnID steering behavior: jcode attaches activeTurnID, pu does not.
+        state.disconnect()
+        await state.sendPrompt(sessionID: "jcode:s1", rawText: "steer jcode")
+        XCTAssertEqual(state.threads["jcode:s1"]?.pendingSends.last?.expectedTurnID, "t1")
+
+        var puRecord = state.threads["pu:demo-pu-1"] ?? ThreadRecord(session: SessionSummary(id: "pu:demo-pu-1", backendID: "pu", status: "working", updatedAtMs: 0))
+        puRecord.activeTurnID = "t-pu"
+        state.threads["pu:demo-pu-1"] = puRecord
+        await state.sendPrompt(sessionID: "pu:demo-pu-1", rawText: "message pu")
+        XCTAssertNil(state.threads["pu:demo-pu-1"]?.pendingSends.last?.expectedTurnID)
+
+        // Verify explicit Stop cancellation calls adapter cancel RPC cleanly on connected session.
+        await state.connect(to: ep, token: paired.token)
+        await state.stopTurn(sessionID: "pu:demo-pu-1")
     }
 }
