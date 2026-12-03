@@ -134,12 +134,13 @@ public enum PairingClient {
     }
 }
 
-/// Persists bearer tokens scoped per server ID using macOS Keychain with 0600 file fallback for headless tests.
+/// Persists bearer tokens scoped per server ID using macOS Keychain (when Team-signed) or 0600 file fallback (for ad-hoc/headless builds).
 public final class CredentialStore: @unchecked Sendable {
     private let service = "dev.ziran.macos.token"
     private let fallbackDir: URL
+    private let useKeychain: Bool
 
-    public init(fallbackDir: URL? = nil) {
+    public init(fallbackDir: URL? = nil, forceFallbackFile: Bool? = nil) {
         if let fallbackDir {
             self.fallbackDir = fallbackDir
         } else {
@@ -147,29 +148,52 @@ public final class CredentialStore: @unchecked Sendable {
                 ?? URL(fileURLWithPath: NSTemporaryDirectory())
             self.fallbackDir = appSupport.appendingPathComponent("Ziran", isDirectory: true)
         }
+        if let forceFallbackFile {
+            self.useKeychain = !forceFallbackFile
+        } else {
+            self.useKeychain = fallbackDir == nil && Self.hasSigningTeamIdentifier()
+        }
+    }
+
+    /// Returns true only when the binary carries an Apple signing TeamIdentifier so ad-hoc rebuilds never trigger SecurityAgent prompts.
+    private static func hasSigningTeamIdentifier() -> Bool {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return false }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return false }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any],
+              let team = dict[kSecCodeInfoTeamIdentifier as String] as? String,
+              !team.isEmpty else {
+            return false
+        }
+        return true
     }
 
     public func saveToken(_ token: String, forServerID serverID: String) {
-        if saveToKeychain(token, account: serverID) {
+        if useKeychain && saveToKeychain(token, account: serverID) {
             return
         }
         saveToFallbackFile(token, account: serverID)
     }
 
     public func loadToken(forServerID serverID: String) -> String? {
-        if let kc = loadFromKeychain(account: serverID) {
+        if useKeychain, let kc = loadFromKeychain(account: serverID) {
             return kc
         }
         return loadFromFallbackFile(account: serverID)
     }
 
     public func deleteToken(forServerID serverID: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: serverID,
-        ]
-        SecItemDelete(query as CFDictionary)
+        if useKeychain {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: serverID,
+            ]
+            SecItemDelete(query as CFDictionary)
+        }
         try? FileManager.default.removeItem(at: fallbackURL(account: serverID))
     }
 

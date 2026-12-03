@@ -128,8 +128,14 @@ public enum ToolParser {
         let lower = name.lowercased()
         guard lower == "todo" || lower == "todowrite" || lower == "plan" else { return nil }
         let source = output.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[") ? output : input
-        guard let data = source.data(using: .utf8),
-              let arr = try? JSONDecoder.ziranWire.decode([JSONValue].self, from: data) else {
+        let arr: [JSONValue]
+        if let data = source.data(using: .utf8),
+           let direct = try? JSONDecoder.ziranWire.decode([JSONValue].self, from: data) {
+            arr = direct
+        } else if let obj = parseJSONObject(source),
+                  let nested = obj["todos"]?.arrayValue ?? obj["items"]?.arrayValue {
+            arr = nested
+        } else {
             return nil
         }
         var steps: [PlanStepItem] = []

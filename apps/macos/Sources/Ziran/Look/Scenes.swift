@@ -212,10 +212,14 @@ public struct SidebarPaintingHeader: View {
 
     /// Renders the painting with Night brightness/saturation adjustment when in dark mode.
     private func styledPainting(_ img: NSImage, size: CGSize) -> some View {
-        Image(nsImage: img)
-            .resizable()
-            .scaledToFill()
+        Color.clear
             .frame(width: size.width, height: size.height)
+            .overlay {
+                Image(nsImage: img)
+                    .resizable()
+                    .scaledToFill()
+            }
+            .clipped()
             .brightness(colorScheme == .dark ? -0.18 : 0.0)
             .saturation(colorScheme == .dark ? 0.85 : 1.0)
             .opacity(colorScheme == .dark ? 0.68 : 1.0)

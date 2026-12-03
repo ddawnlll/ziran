@@ -1,0 +1,878 @@
+// WHY: Renders the conversation thread, viewport stubs, live tool/diff/reasoning streams, approvals, and composer.
+// WHAT: ThreadView, DiffCardView, WuMarkdownBlock, PermissionCard, PendingSendRow, and SwipeThreadMonitor.
+// WHERE: Views/ThreadView.swift — center column when ThreadSubView == .thread.
+// INVARIANTS: Navigating/closing never cancels; Stop (⌘.) cancels only this session; reading banner never auto-scrolls; unconfirmed sends never auto-resend.
+
+import AppKit
+import SwiftUI
+
+public struct ThreadView: View {
+    @Bindable var appState: AppState
+    public let sessionID: String
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sendPulse: Bool = false
+    @State private var showReasoning: Bool = false
+    @State private var viewportRequestTask: Task<Void, Never>?
+
+    public init(appState: AppState, sessionID: String) {
+        self.appState = appState
+        self.sessionID = sessionID
+    }
+
+    private var record: ThreadRecord {
+        appState.threads[sessionID] ?? ThreadRecord(session: SessionSummary(id: sessionID, status: "idle", updatedAtMs: 0))
+    }
+
+    private var caps: BackendCapabilities {
+        appState.capabilities(forSessionID: sessionID)
+    }
+
+    private var agentKind: AgentKind {
+        AgentKind.resolve(label: record.session.agentLabel, fallbackID: sessionID)
+    }
+
+    private var draftBinding: Binding<String> {
+        Binding(
+            get: { appState.settings.draft(for: sessionID, serverID: appState.settings.activeServerID) },
+            set: { appState.settings.setDraft($0, for: sessionID, serverID: appState.settings.activeServerID) }
+        )
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            threadHeader
+                .padding(.horizontal, 36)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+
+            if let banner = record.readingBanner {
+                readingPositionBanner(banner)
+                    .padding(.horizontal, 36)
+                    .padding(.bottom, 10)
+            }
+
+            if !record.isAuthoritative || record.hasGap {
+                savedStateNotice
+                    .padding(.horizontal, 36)
+                    .padding(.bottom, 8)
+            }
+
+            if let err = record.lastError, !err.isEmpty {
+                errorNotice(err)
+                    .padding(.horizontal, 36)
+                    .padding(.bottom, 8)
+            }
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(record.orderedIndices, id: \.self) { idx in
+                            messageRow(at: idx)
+                                .id(idx)
+                        }
+
+                        liveTurnSection
+
+                        ForEach(record.pendingSends) { pending in
+                            PendingSendRow(
+                                pending: pending,
+                                onRetry: {
+                                    Task { await appState.retryUnconfirmedSend(sessionID: sessionID, opID: pending.id) }
+                                },
+                                onEdit: {
+                                    appState.editUnconfirmedSend(sessionID: sessionID, opID: pending.id)
+                                }
+                            )
+                        }
+
+                        ForEach(record.pendingPermissions) { perm in
+                            PermissionPromptCard(
+                                prompt: perm,
+                                onAllow: {
+                                    Task { await appState.respondPermission(sessionID: sessionID, requestID: perm.requestID, allow: true) }
+                                },
+                                onDeny: {
+                                    Task { await appState.respondPermission(sessionID: sessionID, requestID: perm.requestID, allow: false) }
+                                }
+                            )
+                        }
+
+                        Color.clear.frame(height: 8).id("bottom")
+                    }
+                    .padding(.horizontal, 36)
+                    .padding(.vertical, 10)
+                }
+                .onChange(of: appState.pendingScrollTarget?.index) { _, targetIdx in
+                    guard let target = appState.pendingScrollTarget, target.sessionID == sessionID else { return }
+                    withAnimation(ZiranMotion.ease(0.45, reducedMotion: reduceMotion)) {
+                        proxy.scrollTo(targetIdx ?? target.index, anchor: .center)
+                    }
+                    appState.pendingScrollTarget = nil
+                }
+            }
+
+            composerArea
+                .padding(.horizontal, 36)
+                .padding(.top, 8)
+                .padding(.bottom, 14)
+        }
+        .background(SwipeThreadBridge { offset in
+            Task { await appState.selectRelativeThread(offset: offset) }
+        })
+        .id(sessionID)
+        .transition(.opacity.combined(with: .offset(y: 6)))
+        .animation(ZiranMotion.ease(ZiranMotion.threadSwitchDuration, reducedMotion: reduceMotion), value: sessionID)
+    }
+
+    // MARK: - Header & Banners
+
+    private var threadHeader: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(record.session.title ?? sessionID)
+                    .font(ZiranFont.serif(28, weight: .medium, relativeTo: .largeTitle))
+                    .foregroundStyle(ZiranColor.ink)
+                    .lineLimit(1)
+
+                HStack(spacing: 6) {
+                    Text(agentKind.rawValue)
+                    Text("·")
+                    Text(record.session.resolvedBackendID)
+                    Text("·")
+                    Text(headerStatus)
+                }
+                .font(ZiranFont.mono(11.5))
+                .foregroundStyle(ZiranColor.ink3)
+            }
+            Spacer()
+            SealView(kind: agentKind, size: 32)
+        }
+    }
+
+    private var headerStatus: String {
+        if !record.pendingPermissions.isEmpty { return "waiting for you" }
+        if record.activeTurnID != nil { return "working" }
+        if record.session.status == "done" { return "finished" }
+        return record.session.status
+    }
+
+    private func readingPositionBanner(_ pos: ReadingPosition) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "iphone")
+                .font(.system(size: 13))
+                .foregroundStyle(ZiranColor.ink3)
+            Text("You were reading this on another device (message \(pos.messageIndex + 1)).")
+                .font(ZiranFont.serif(14.5))
+                .foregroundStyle(ZiranColor.ink2)
+            Spacer()
+            Button("go there") {
+                appState.jumpToReadingPosition(sessionID: sessionID)
+            }
+            .buttonStyle(.plain)
+            .font(ZiranFont.serif(14, italic: true))
+            .foregroundStyle(ZiranColor.seal)
+            .underline()
+
+            Button {
+                appState.dismissReadingBanner(sessionID: sessionID)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ZiranColor.ink3)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(ZiranColor.paper2.opacity(0.7), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(ZiranColor.line, lineWidth: 1))
+    }
+
+    private var savedStateNotice: some View {
+        HStack(spacing: 8) {
+            Circle().fill(ZiranColor.seal).frame(width: 6, height: 6)
+            Text(record.hasGap ? "Event gap detected — refreshed history from server." : "Saved on this Mac · reconciling with server…")
+                .font(ZiranFont.serif(13.5, italic: true))
+                .foregroundStyle(ZiranColor.ink3)
+            Spacer()
+        }
+    }
+
+    private func errorNotice(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(ZiranColor.seal).frame(width: 7, height: 7)
+            Text(message)
+                .font(ZiranFont.serif(14))
+                .foregroundStyle(ZiranColor.ink2)
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(ZiranColor.paper2.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.seal.opacity(0.45), lineWidth: 1))
+    }
+
+    // MARK: - History Rows & Viewport Lazy Loading
+
+    @ViewBuilder
+    private func messageRow(at index: Int) -> some View {
+        if let item = record.itemsByIndex[index] {
+            if item.stub == true || item.content == nil {
+                stubRow(index: index, preview: item.preview)
+                    .onAppear {
+                        requestViewportAround(index)
+                    }
+            } else {
+                renderedItem(item)
+                    .onAppear {
+                        appState.reportReadingPosition(sessionID: sessionID, messageIndex: index)
+                    }
+            }
+        } else {
+            stubRow(index: index, preview: nil)
+                .onAppear {
+                    requestViewportAround(index)
+                }
+        }
+    }
+
+    private func stubRow(index: Int, preview: String?) -> some View {
+        HStack(spacing: 10) {
+            Text("\(index + 1)·")
+                .font(ZiranFont.mono(11))
+                .foregroundStyle(ZiranColor.ink3)
+            Text(preview ?? "loading message…")
+                .font(ZiranFont.serif(14.5, italic: true))
+                .foregroundStyle(ZiranColor.ink3)
+                .lineLimit(1)
+            Spacer()
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// Requests a bounded viewport window around `index` (debounced so rapid scrolling coalesces).
+    private func requestViewportAround(_ index: Int) {
+        viewportRequestTask?.cancel()
+        viewportRequestTask = Task {
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled else { return }
+            let start = max(0, index - 8)
+            let end = index + 12
+            await appState.loadViewport(sessionID: sessionID, startIndex: start, endIndex: end)
+        }
+    }
+
+    @ViewBuilder
+    private func renderedItem(_ item: HistoryItem) -> some View {
+        let content = item.content ?? ""
+        switch item.role {
+        case "user":
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("\(item.index + 1)>")
+                    .font(ZiranFont.mono(12))
+                    .foregroundStyle(ZiranColor.ink3)
+                Text(content)
+                    .font(ZiranFont.serif(17))
+                    .foregroundStyle(ZiranColor.ink)
+                    .textSelection(.enabled)
+            }
+            .padding(.top, 4)
+
+        case "tool":
+            let name = item.toolName ?? "tool"
+            let parsed = ToolParser.parse(name: name, input: content, output: content)
+            let entry = ToolCallEntry(
+                id: item.toolCallID ?? "hist-\(item.index)",
+                name: name,
+                summary: parsed.summary,
+                input: "",
+                output: content,
+                meta: parsed.meta,
+                isDone: true,
+                presentation: parsed.presentation
+            )
+            ToolCallRowView(entry: entry)
+
+        default:
+            WuMarkdownView(text: content)
+        }
+    }
+
+    // MARK: - Live Streaming Turn
+
+    @ViewBuilder
+    private var liveTurnSection: some View {
+        if !record.liveReasoningText.isEmpty {
+            DisclosureGroup(isExpanded: $showReasoning) {
+                Text(record.liveReasoningText)
+                    .font(ZiranFont.serif(14.5, italic: true))
+                    .foregroundStyle(ZiranColor.ink3)
+                    .padding(.leading, 12)
+                    .padding(.vertical, 6)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(ZiranColor.ink3.opacity(0.45)).frame(width: 2)
+                    }
+            } label: {
+                Text(record.activeTurnID != nil ? "thinking…" : "thought")
+                    .font(ZiranFont.serif(14, italic: true))
+                    .foregroundStyle(ZiranColor.ink3)
+            }
+            .tint(ZiranColor.ink3)
+        }
+
+        ForEach(record.liveTools) { tool in
+            ToolCallRowView(entry: tool)
+                .transition(.move(edge: .leading).combined(with: .opacity))
+        }
+
+        if !record.liveAssistantText.isEmpty {
+            WuMarkdownView(text: record.liveAssistantText, isStreaming: record.activeTurnID != nil)
+        } else if record.activeTurnID != nil && record.liveTools.isEmpty {
+            HStack(spacing: 8) {
+                BrailleSpinnerView(color: ZiranColor.blue, size: 13)
+                Text("working…")
+                    .font(ZiranFont.serif(15, italic: true))
+                    .foregroundStyle(ZiranColor.ink3)
+            }
+        }
+    }
+
+    // MARK: - Composer
+
+    private var composerArea: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField("write to \(agentKind.rawValue)…", text: draftBinding, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(ZiranFont.serif(16.5))
+                    .foregroundStyle(ZiranColor.ink)
+                    .lineLimit(1...6)
+                    .padding(.vertical, 7)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(ZiranColor.ink3.opacity(0.55)).frame(height: 1)
+                    }
+                    .onSubmit {
+                        triggerSend()
+                    }
+
+                if record.activeTurnID != nil && caps.cancel {
+                    Button {
+                        Task { await appState.stopTurn(sessionID: sessionID) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("stop")
+                                .font(ZiranFont.serif(14))
+                            Text("⌘.")
+                                .font(ZiranFont.mono(10))
+                                .padding(.horizontal, 4)
+                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(ZiranColor.line, lineWidth: 1))
+                        }
+                        .foregroundStyle(ZiranColor.ink2)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(ZiranColor.paper2.opacity(0.7), in: RoundedRectangle(cornerRadius: 7))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                sendStampButton
+            }
+
+            HStack {
+                Text("\(appState.serverName) · \(record.session.workingDir ?? "~")")
+                    .font(ZiranFont.mono(10.5))
+                    .foregroundStyle(ZiranColor.ink3)
+                    .lineLimit(1)
+                Spacer()
+                Text(composerHint)
+                    .font(ZiranFont.mono(10.5))
+                    .foregroundStyle(ZiranColor.ink3)
+            }
+        }
+    }
+
+    private var composerHint: String {
+        if record.activeTurnID != nil {
+            return caps.steering ? "↩ steer while it works" : "↩ send (backend waits for current turn)"
+        }
+        return "↩ send"
+    }
+
+    private var sendStampButton: some View {
+        let isEmpty = draftBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return Button {
+            triggerSend()
+        } label: {
+            SendArrowShape()
+                .stroke(ZiranColor.onSeal, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                .frame(width: 22, height: 22)
+                .frame(width: 36, height: 36)
+                .background(RoughSealShape().fill(ZiranColor.seal.opacity(isEmpty ? 0.5 : 1.0)))
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .keyframeAnimator(initialValue: StampKeyframe(), trigger: sendPulse) { view, value in
+                    view
+                        .scaleEffect(value.scale)
+                        .rotationEffect(.degrees(value.rotation))
+                } keyframes: { _ in
+                    KeyframeTrack(\.scale) {
+                        SpringKeyframe(1.24, duration: 0.14)
+                        SpringKeyframe(0.95, duration: 0.16)
+                        SpringKeyframe(1.0, duration: 0.20)
+                    }
+                    KeyframeTrack(\.rotation) {
+                        LinearKeyframe(-10, duration: 0.12)
+                        LinearKeyframe(-2, duration: 0.16)
+                        LinearKeyframe(0, duration: 0.22)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(isEmpty)
+        .help("Send (↩)")
+    }
+
+    private func triggerSend() {
+        let text = draftBinding.wrappedValue
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        sendPulse.toggle()
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        Task {
+            await appState.sendPrompt(sessionID: sessionID, rawText: text)
+        }
+    }
+}
+
+private struct StampKeyframe {
+    var scale: CGFloat = 1.0
+    var rotation: Double = 0.0
+}
+
+// MARK: - Tool Call & Diff Card
+
+private struct ToolCallRowView: View {
+    let entry: ToolCallEntry
+    @State private var expanded: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(ZiranMotion.ease(ZiranMotion.foldDuration)) {
+                    expanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    if entry.isDone {
+                        Circle()
+                            .stroke(ZiranColor.seal, lineWidth: 1.5)
+                            .frame(width: 13, height: 13)
+                    } else {
+                        BrailleSpinnerView(color: ZiranColor.blue, size: 12)
+                            .frame(width: 13)
+                    }
+
+                    Text(entry.name)
+                        .font(ZiranFont.mono(11.5))
+                        .foregroundStyle(ZiranColor.ink)
+                        .frame(minWidth: 52, alignment: .leading)
+
+                    Text(entry.summary)
+                        .font(ZiranFont.serif(15.5, italic: !entry.isDone))
+                        .foregroundStyle(ZiranColor.ink2)
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    if !entry.isDone {
+                        Text(entry.startedAt, style: .timer)
+                            .font(ZiranFont.mono(11))
+                            .foregroundStyle(ZiranColor.ink3)
+                            .contentTransition(.numericText())
+                    } else if !entry.meta.isEmpty {
+                        Text(entry.meta)
+                            .font(ZiranFont.mono(11))
+                            .foregroundStyle(entry.meta.contains("+") ? ZiranColor.green : ZiranColor.ink3)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            switch entry.presentation {
+            case .diff(let diff):
+                DiffCardView(diff: diff)
+                    .padding(.leading, 23)
+
+            case .searchResults(_, let hits) where expanded:
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(hits, id: \.self) { hit in
+                        Text(hit)
+                            .font(ZiranFont.mono(11))
+                            .foregroundStyle(ZiranColor.ink2)
+                            .lineLimit(2)
+                    }
+                }
+                .padding(10)
+                .padding(.leading, 23)
+
+            case .webFetch(let url, let preview) where expanded:
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(url)
+                        .font(ZiranFont.mono(11))
+                        .foregroundStyle(ZiranColor.seal)
+                    if !preview.isEmpty {
+                        Text(preview)
+                            .font(ZiranFont.serif(14))
+                            .foregroundStyle(ZiranColor.ink2)
+                    }
+                }
+                .padding(10)
+                .background(ZiranColor.paper2.opacity(0.65), in: RoundedRectangle(cornerRadius: 7))
+                .padding(.leading, 23)
+
+            case .browserAction(let url, let actions) where expanded:
+                VStack(alignment: .leading, spacing: 4) {
+                    if !url.isEmpty {
+                        Text(url).font(ZiranFont.mono(11)).foregroundStyle(ZiranColor.seal)
+                    }
+                    ForEach(actions, id: \.self) { act in
+                        Text("· \(act)").font(ZiranFont.mono(11)).foregroundStyle(ZiranColor.ink2)
+                    }
+                }
+                .padding(10)
+                .background(ZiranColor.paper2.opacity(0.65), in: RoundedRectangle(cornerRadius: 7))
+                .padding(.leading, 23)
+
+            default:
+                if expanded && !entry.output.isEmpty {
+                    ScrollView(.horizontal) {
+                        Text(entry.output.prefix(2500))
+                            .font(ZiranFont.mono(11))
+                            .foregroundStyle(ZiranColor.ink2)
+                            .textSelection(.enabled)
+                    }
+                    .padding(10)
+                    .background(ZiranColor.paper2.opacity(0.75), in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
+                    .padding(.leading, 23)
+                }
+            }
+        }
+    }
+}
+
+private struct DiffCardView: View {
+    let diff: DiffBlock
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(diff.path)
+                    .font(ZiranFont.mono(11.5))
+                    .foregroundStyle(ZiranColor.ink3)
+                Spacer()
+                HStack(spacing: 5) {
+                    if diff.additions > 0 {
+                        Text("+\(diff.additions)").foregroundStyle(ZiranColor.green)
+                    }
+                    if diff.deletions > 0 {
+                        Text("-\(diff.deletions)").foregroundStyle(ZiranColor.seal)
+                    }
+                }
+                .font(ZiranFont.mono(11))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(ZiranColor.line).frame(height: 1)
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(diff.lines) { line in
+                    HStack(spacing: 10) {
+                        Text(line.lineNumber.map(String.init) ?? "")
+                            .font(ZiranFont.mono(10.5))
+                            .foregroundStyle(ZiranColor.ink3.opacity(0.8))
+                            .frame(width: 28, alignment: .trailing)
+
+                        Text(prefix(for: line.kind) + line.text)
+                            .font(ZiranFont.mono(11.5))
+                            .foregroundStyle(color(for: line.kind))
+                            .strikethrough(line.kind == .deletion, color: ZiranColor.seal)
+                            .textSelection(.enabled)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 2)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
+    }
+
+    private func prefix(for kind: DiffLine.Kind) -> String {
+        switch kind {
+        case .context: return "  "
+        case .deletion: return "- "
+        case .addition: return "+ "
+        }
+    }
+
+    private func color(for kind: DiffLine.Kind) -> Color {
+        switch kind {
+        case .context: return ZiranColor.ink2
+        case .deletion: return ZiranColor.seal
+        case .addition: return ZiranColor.green
+        }
+    }
+}
+
+// MARK: - Pending Send & Permission Cards
+
+private struct PendingSendRow: View {
+    let pending: PendingMessage
+    let onRetry: () -> Void
+    let onEdit: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("›")
+                    .font(ZiranFont.mono(12))
+                    .foregroundStyle(ZiranColor.seal)
+                Text(pending.text)
+                    .font(ZiranFont.serif(16.5))
+                    .foregroundStyle(ZiranColor.ink)
+            }
+            HStack(spacing: 10) {
+                Text(pending.state.label)
+                    .font(ZiranFont.mono(10.5))
+                    .foregroundStyle(pending.state.isUnconfirmed ? ZiranColor.seal : ZiranColor.ink3)
+
+                if pending.state.isUnconfirmed {
+                    Button("Retry", action: onRetry)
+                        .buttonStyle(.plain)
+                        .font(ZiranFont.mono(10.5))
+                        .foregroundStyle(ZiranColor.seal)
+                        .underline()
+                    Button("Edit", action: onEdit)
+                        .buttonStyle(.plain)
+                        .font(ZiranFont.mono(10.5))
+                        .foregroundStyle(ZiranColor.ink2)
+                        .underline()
+                }
+            }
+            .padding(.leading, 18)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+private struct PermissionPromptCard: View {
+    let prompt: PermissionPrompt
+    let onAllow: () -> Void
+    let onDeny: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Circle().fill(ZiranColor.seal).frame(width: 8, height: 8)
+                Text("asks to run \(prompt.toolName)")
+                    .font(ZiranFont.serif(15, italic: true))
+                    .foregroundStyle(ZiranColor.ink)
+            }
+
+            Text(prompt.description)
+                .font(ZiranFont.mono(12))
+                .foregroundStyle(ZiranColor.ink2)
+                .textSelection(.enabled)
+
+            HStack(spacing: 10) {
+                Button(action: onAllow) {
+                    Text("Allow ↩")
+                        .font(ZiranFont.serif(14.5, weight: .medium))
+                        .foregroundStyle(ZiranColor.onSeal)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .background(ZiranColor.seal, in: RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.defaultAction)
+                .disabled(prompt.isSubmitting)
+
+                Button(action: onDeny) {
+                    Text("Deny esc")
+                        .font(ZiranFont.serif(14.5))
+                        .foregroundStyle(ZiranColor.ink2)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(ZiranColor.paper, in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(ZiranColor.line, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .disabled(prompt.isSubmitting)
+            }
+        }
+        .padding(14)
+        .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(ZiranColor.seal.opacity(0.45), lineWidth: 1))
+    }
+}
+
+// MARK: - Lightweight Markdown View (EB Garamond prose + JetBrains Mono code blocks)
+
+private struct WuMarkdownView: View {
+    let text: String
+    var isStreaming: Bool = false
+
+    private enum Segment: Identifiable {
+        case prose(id: Int, text: String)
+        case code(id: Int, lang: String, code: String)
+
+        var id: Int {
+            switch self {
+            case .prose(let id, _): return id
+            case .code(let id, _, _): return id
+            }
+        }
+    }
+
+    private var segments: [Segment] {
+        var result: [Segment] = []
+        var buffer: [String] = []
+        var codeBuffer: [String] = []
+        var inCode = false
+        var codeLang = ""
+        var nextID = 0
+
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                if inCode {
+                    result.append(.code(id: nextID, lang: codeLang, code: codeBuffer.joined(separator: "\n")))
+                    nextID += 1
+                    codeBuffer.removeAll()
+                    codeLang = ""
+                    inCode = false
+                } else {
+                    if !buffer.isEmpty {
+                        result.append(.prose(id: nextID, text: buffer.joined(separator: "\n")))
+                        nextID += 1
+                        buffer.removeAll()
+                    }
+                    codeLang = String(line.trimmingCharacters(in: .whitespaces).dropFirst(3))
+                    inCode = true
+                }
+            } else if inCode {
+                codeBuffer.append(line)
+            } else {
+                buffer.append(line)
+            }
+        }
+        if inCode && !codeBuffer.isEmpty {
+            result.append(.code(id: nextID, lang: codeLang, code: codeBuffer.joined(separator: "\n")))
+        } else if !buffer.isEmpty {
+            result.append(.prose(id: nextID, text: buffer.joined(separator: "\n")))
+        }
+        return result
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(segments) { seg in
+                switch seg {
+                case .prose(_, let block):
+                    if let attr = try? AttributedString(
+                        markdown: block,
+                        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+                    ) {
+                        Text(attr)
+                            .font(ZiranFont.serif(16.5, italic: isStreaming))
+                            .foregroundStyle(ZiranColor.ink)
+                            .lineSpacing(5)
+                            .textSelection(.enabled)
+                    } else {
+                        Text(block)
+                            .font(ZiranFont.serif(16.5, italic: isStreaming))
+                            .foregroundStyle(ZiranColor.ink)
+                            .lineSpacing(5)
+                            .textSelection(.enabled)
+                    }
+
+                case .code(_, let lang, let code):
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack {
+                            Text(lang.isEmpty ? "code" : lang)
+                                .font(ZiranFont.mono(10.5))
+                                .foregroundStyle(ZiranColor.ink3)
+                            Spacer()
+                            Button("copy") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(code, forType: .string)
+                            }
+                            .buttonStyle(.plain)
+                            .font(ZiranFont.mono(10.5))
+                            .foregroundStyle(ZiranColor.seal)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .overlay(alignment: .bottom) { Rectangle().fill(ZiranColor.line).frame(height: 1) }
+
+                        ScrollView(.horizontal) {
+                            Text(code)
+                                .font(ZiranFont.mono(12))
+                                .foregroundStyle(ZiranColor.ink)
+                                .textSelection(.enabled)
+                                .padding(12)
+                        }
+                    }
+                    .background(ZiranColor.paper2, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(ZiranColor.line, lineWidth: 1))
+                }
+            }
+        }
+    }
+}
+
+// MARK: - AppKit Two-Finger Swipe Bridge
+
+private struct SwipeThreadBridge: NSViewRepresentable {
+    let onSwipe: (Int) -> Void
+
+    func makeNSView(context: Context) -> SwipeCaptureView {
+        let v = SwipeCaptureView()
+        v.onSwipe = onSwipe
+        return v
+    }
+
+    func updateNSView(_ nsView: SwipeCaptureView, context: Context) {
+        nsView.onSwipe = onSwipe
+    }
+}
+
+private final class SwipeCaptureView: NSView {
+    var onSwipe: ((Int) -> Void)?
+
+    override var acceptsFirstResponder: Bool { false }
+
+    override func wantsScrollEventsForSwipeTracking(on axis: NSEvent.GestureAxis) -> Bool {
+        axis == .horizontal
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if NSEvent.isSwipeTrackingFromScrollEventsEnabled && abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) && abs(event.scrollingDeltaX) > 2 {
+            event.trackSwipeEvent(options: [.lockDirection], dampenAmountThresholdMin: -1, max: 1) { gestureAmount, phase, _, _ in
+                if phase == .ended {
+                    if gestureAmount <= -0.45 {
+                        self.onSwipe?(1)
+                    } else if gestureAmount >= 0.45 {
+                        self.onSwipe?(-1)
+                    }
+                }
+            }
+        }
+        super.scrollWheel(with: event)
+    }
+}

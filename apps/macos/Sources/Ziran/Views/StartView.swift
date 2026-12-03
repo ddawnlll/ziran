@@ -1,0 +1,246 @@
+// WHY: Renders the pairing and local-adapter discovery window matching design/ziran-macos/boards/Mac-Start.dc.html.
+// WHAT: StartView with left public-domain painting strip, localhost:7644 quick-connect card, remote host + code inputs, and pairing link paste.
+// WHERE: Views/StartView.swift — presented on first launch or via Servers settings.
+// INVARIANTS: Zero red/orange errors; local adapter skips manual host typing; never stores or logs plaintext pairing codes.
+
+import SwiftUI
+
+public struct StartView: View {
+    @Bindable var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var serverInput: String = ""
+    @State private var codeInput: String = ""
+    @State private var linkInput: String = ""
+    @State private var showLinkField: Bool = false
+    @State private var isWorking: Bool = false
+    @State private var errorMessage: String?
+
+    public init(appState: AppState) {
+        self.appState = appState
+    }
+
+    public var body: some View {
+        ZStack {
+            ZiranColor.paper.ignoresSafeArea()
+            PaperGrainOverlay()
+
+            HStack(spacing: 0) {
+                paintingStrip
+                formArea
+            }
+        }
+        .frame(minWidth: 880, minHeight: 480)
+        .modifier(WindowDragBehaviorModifier())
+        .task {
+            await appState.probeLocalAdapter()
+        }
+    }
+
+    private var paintingStrip: some View {
+        ZStack(alignment: .trailing) {
+            if let img = SceneImageCache.shared.image(named: SceneKind.loneBoat.paintingFilename) {
+                Color.clear
+                    .frame(width: 270)
+                    .overlay {
+                        Image(nsImage: img)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                    .clipped()
+                    .brightness(colorScheme == .dark ? -0.18 : 0)
+                    .saturation(colorScheme == .dark ? 0.85 : 1)
+                    .opacity(colorScheme == .dark ? 0.65 : 0.92)
+            } else {
+                ZiranColor.side.frame(width: 270)
+            }
+            LinearGradient(
+                colors: [Color.clear, ZiranColor.paper],
+                startPoint: UnitPoint(x: 0.55, y: 0.5),
+                endPoint: UnitPoint(x: 1.0, y: 0.5)
+            )
+            .frame(width: 110)
+        }
+        .frame(width: 270)
+        .clipped()
+        .ignoresSafeArea(edges: .top)
+    }
+
+    private var formArea: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("ziran")
+                .font(ZiranFont.mono(12))
+                .foregroundStyle(ZiranColor.ink3)
+
+            Text("Pair with your server")
+                .font(ZiranFont.serif(28, weight: .medium, relativeTo: .largeTitle))
+                .foregroundStyle(ZiranColor.ink)
+
+            Text("Start the adapter where jcode or pu runs. It prints a pairing code.")
+                .font(ZiranFont.serif(16))
+                .foregroundStyle(ZiranColor.ink2)
+
+            if let local = appState.localAdapterProbe {
+                localAdapterBanner(endpoint: local.endpoint)
+            }
+
+            HStack(spacing: 12) {
+                Rectangle().fill(ZiranColor.line).frame(height: 1)
+                Text("or a server elsewhere")
+                    .font(ZiranFont.serif(13, italic: true))
+                    .foregroundStyle(ZiranColor.ink3)
+                Rectangle().fill(ZiranColor.line).frame(height: 1)
+            }
+
+            VStack(alignment: .leading, spacing: 14) {
+                labeledField(label: "server", placeholder: "http://studio-vps:7644", text: $serverInput)
+                labeledField(label: "code", placeholder: "ziran-pair", text: $codeInput)
+
+                if showLinkField {
+                    labeledField(label: "pairing link", placeholder: "ziran://pair?server=…&code=…", text: $linkInput)
+                }
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(ZiranFont.serif(14))
+                    .foregroundStyle(ZiranColor.seal)
+            }
+
+            HStack(spacing: 14) {
+                Button(showLinkField ? "hide pairing link" : "paste a pairing link") {
+                    showLinkField.toggle()
+                }
+                .buttonStyle(.plain)
+                .font(ZiranFont.mono(11.5))
+                .foregroundStyle(ZiranColor.ink2)
+                .underline()
+
+                Spacer()
+
+                if !appState.settings.servers.isEmpty {
+                    Button("Cancel") {
+                        appState.showStartSheet = false
+                        dismiss()
+                    }
+                    .buttonStyle(.plain)
+                    .font(ZiranFont.serif(15))
+                    .foregroundStyle(ZiranColor.ink3)
+                }
+
+                Button {
+                    Task { await submitRemotePair() }
+                } label: {
+                    Text(isWorking ? "Pairing…" : "Pair & connect")
+                        .font(ZiranFont.serif(15, weight: .medium))
+                        .foregroundStyle(ZiranColor.onSeal)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .background(ZiranColor.seal, in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .disabled(isWorking)
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.top, 6)
+        }
+        .padding(.horizontal, 44)
+        .padding(.vertical, 36)
+        .frame(maxWidth: 620, alignment: .leading)
+    }
+
+    private func localAdapterBanner(endpoint: ServerEndpoint) -> some View {
+        HStack(spacing: 12) {
+            Circle()
+                .fill(ZiranColor.green)
+                .frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("The Ziran adapter is running on this Mac")
+                    .font(ZiranFont.serif(16))
+                    .foregroundStyle(ZiranColor.ink)
+                Text("\(endpoint.displayAddress) · jcode and pu")
+                    .font(ZiranFont.mono(11))
+                    .foregroundStyle(ZiranColor.ink3)
+            }
+            Spacer()
+            Button {
+                Task { await connectLocal() }
+            } label: {
+                Text("use it ↩")
+                    .font(ZiranFont.mono(12))
+                    .foregroundStyle(ZiranColor.seal)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(ZiranColor.panel, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(ZiranColor.line, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .disabled(isWorking)
+        }
+        .padding(14)
+        .background(ZiranColor.paper2.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(ZiranColor.line, lineWidth: 1))
+    }
+
+    private func labeledField(label: String, placeholder: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(ZiranFont.serif(12.5, italic: true))
+                .foregroundStyle(ZiranColor.ink3)
+            TextField(placeholder, text: text)
+                .textFieldStyle(.plain)
+                .font(ZiranFont.mono(13))
+                .foregroundStyle(ZiranColor.ink)
+                .padding(.vertical, 6)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(ZiranColor.line).frame(height: 1)
+                }
+        }
+    }
+
+    private func connectLocal() async {
+        isWorking = true
+        errorMessage = nil
+        defer { isWorking = false }
+        do {
+            let code = codeInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            try await appState.connectLocalAdapter(codeOverride: code.isEmpty ? nil : code)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription + " — enter the adapter pair code below"
+        }
+    }
+
+    private func submitRemotePair() async {
+        isWorking = true
+        errorMessage = nil
+        defer { isWorking = false }
+
+        if showLinkField, !linkInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard let parsed = PairingClient.parsePairingLink(linkInput) else {
+                errorMessage = "could not parse pairing link"
+                return
+            }
+            do {
+                try await appState.pairAndConnect(endpoint: parsed.endpoint, code: parsed.code.isEmpty ? codeInput : parsed.code)
+                dismiss()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            return
+        }
+
+        guard let endpoint = PairingClient.parseEndpoint(input: serverInput) else {
+            errorMessage = "enter a valid server address such as http://host:7644"
+            return
+        }
+        let code = codeInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try await appState.pairAndConnect(endpoint: endpoint, code: code.isEmpty ? "ziran-pair" : code)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
