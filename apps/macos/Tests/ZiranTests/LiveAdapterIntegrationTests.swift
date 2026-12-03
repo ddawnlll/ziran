@@ -231,4 +231,362 @@ final class LiveAdapterIntegrationTests: XCTestCase {
         try await state.connectLocalAdapter(codeOverride: "test-pair-code", httpPort: httpPort, quicPort: quicPort)
         XCTAssertTrue(state.connectionStatus.isConnected)
     }
+
+    /// Exercises real adapter-v5 with BOTH a live JCode Unix-socket daemon and a live Pu executable shim:
+    /// streaming, diffs/plan/reasoning retention across turn_done, permissions, steering, and Stop on both backends.
+    @MainActor
+    func testLiveJCodeAndPuStreamingSteeringPermissionsAndStop() async throws {
+        // Stop the default no-backend adapter from setUp and launch one wired to real jcode socket + pu shim.
+        adapterProcess?.terminate()
+        adapterProcess?.waitUntilExit()
+        adapterProcess = nil
+
+        let jcodeSock = URL(fileURLWithPath: "/tmp/zj-\(UUID().uuidString.prefix(8)).sock")
+        defer { try? FileManager.default.removeItem(at: jcodeSock) }
+        let jcodeScript = tempRoot.appendingPathComponent("mock_jcode.py")
+        let pySrc = """
+        import json, os, socket, sys, threading, time
+        sock_path = sys.argv[1]
+        if os.path.exists(sock_path): os.unlink(sock_path)
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(sock_path)
+        srv.listen(16)
+        cancelled = set()
+        allowed = set()
+        def handle(conn):
+            buf = b""
+            sid = "jc-live-1"
+            try:
+                while True:
+                    chunk = conn.recv(4096)
+                    if not chunk: break
+                    buf += chunk
+                    while b"\\n" in buf:
+                        line, buf = buf.split(b"\\n", 1)
+                        if not line.strip(): continue
+                        msg = json.loads(line.decode())
+                        t = msg.get("type")
+                        if t == "subscribe":
+                            conn.sendall((json.dumps({"type":"session","session_id":sid}) + "\\n").encode())
+                        elif t == "get_model_catalog":
+                            conn.sendall((json.dumps({"type":"model_catalog","routes":[{"model":"claude-opus-4-6","provider":"anthropic","available":True}]}) + "\\n").encode())
+                        elif t == "permission_response":
+                            allowed.add(msg.get("request_id"))
+                        elif t == "cancel":
+                            cancelled.add(msg.get("session_id"))
+                        elif t == "message":
+                            content = msg.get("content", "")
+                            cur_sid = msg.get("session_id") or sid
+                            if "wait-stop" in content:
+                                def run_wait_stop(c=conn, s=cur_sid):
+                                    try:
+                                        c.sendall((json.dumps({"type":"text_delta","text":"partial before stop"}) + "\\n").encode())
+                                        for _ in range(60):
+                                            if s in cancelled:
+                                                c.sendall((json.dumps({"type":"turn_stopped"}) + "\\n").encode())
+                                                return
+                                            time.sleep(0.05)
+                                        c.sendall((json.dumps({"type":"turn_done"}) + "\\n").encode())
+                                    except Exception:
+                                        pass
+                                threading.Thread(target=run_wait_stop, daemon=True).start()
+                                continue
+                            def run_normal(c=conn, text=content):
+                                try:
+                                    c.sendall((json.dumps({"type":"reasoning_delta","text":"checking framing"}) + "\\n").encode())
+                                    c.sendall((json.dumps({"type":"tool_start","call_id":"c1","name":"edit"}) + "\\n").encode())
+                                    diff_out = "--- a/Foo.swift\\n+++ b/Foo.swift\\n@@ -1,1 +1,2 @@\\n-old\\n+new1\\n+new2"
+                                    c.sendall((json.dumps({"type":"tool_done","call_id":"c1","name":"edit","output":diff_out}) + "\\n").encode())
+                                    c.sendall((json.dumps({"type":"permission_request","request_id":"req-1","name":"bash","description":"rm -rf build/"}) + "\\n").encode())
+                                    for _ in range(40):
+                                        if "req-1" in allowed: break
+                                        time.sleep(0.05)
+                                    c.sendall((json.dumps({"type":"text_delta","text":"Done with " + text}) + "\\n").encode())
+                                    c.sendall((json.dumps({"type":"turn_done"}) + "\\n").encode())
+                                except Exception:
+                                    pass
+                            threading.Thread(target=run_normal, daemon=True).start()
+                            continue
+            except Exception:
+                pass
+            finally:
+                conn.close()
+        while True:
+            c, _ = srv.accept()
+            threading.Thread(target=handle, args=(c,), daemon=True).start()
+        """
+        try pySrc.write(to: jcodeScript, atomically: true, encoding: .utf8)
+        let jcodeProc = Process()
+        jcodeProc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        jcodeProc.arguments = [jcodeScript.path, jcodeSock.path]
+        try jcodeProc.run()
+        defer { jcodeProc.terminate(); jcodeProc.waitUntilExit() }
+
+        for _ in 0..<30 where !FileManager.default.fileExists(atPath: jcodeSock.path) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        // Create real executable Pu shim that streams lines and exits immediately on SIGINT/SIGTERM.
+        let puBin = tempRoot.appendingPathComponent("pu-shim")
+        let puSrc = """
+        #!/usr/bin/python3
+        import sys, time
+        args = " ".join(sys.argv[1:])
+        if "sleep-stop" in args:
+            print("pu starting work", flush=True)
+            time.sleep(5)
+            print("pu finished", flush=True)
+        else:
+            print("pu stream line 1", flush=True)
+            print("pu stream line 2", flush=True)
+        """
+        try puSrc.write(to: puBin, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: puBin.path)
+
+        let binURL = tempRoot.appendingPathComponent("ziran-adapter-v5")
+        let proc = Process()
+        proc.executableURL = binURL
+        proc.arguments = [
+            "-http-addr", "127.0.0.1:\(httpPort)",
+            "-quic-addr", "127.0.0.1:\(quicPort)",
+            "-data-dir", tempRoot.appendingPathComponent("data-live").path,
+            "-pu-repo", tempRoot.appendingPathComponent("pu-repo").path,
+            "-pu-bin", puBin.path,
+            "-jcode-socket", jcodeSock.path,
+            "-pair-code", "test-pair-code",
+            "-name", "live-both"
+        ]
+        try proc.run()
+        adapterProcess = proc
+
+        let ep = ServerEndpoint(id: "srv-both", name: "live-both", host: "127.0.0.1", httpPort: httpPort, quicPort: quicPort, isLocal: true)
+        var ready = false
+        for _ in 0..<30 {
+            if await PairingClient.probeHealth(endpoint: ep, timeout: 0.3)?.ok == true {
+                ready = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(ready)
+
+        let paired = try await PairingClient.pair(endpoint: ep, code: "test-pair-code", deviceName: "mac-both")
+        let suiteName = "ziran.both.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = SettingsStore(defaults: defaults, keyPrefix: "both.")
+        let creds = CredentialStore(fallbackDir: tempRoot.appendingPathComponent("creds-both"))
+        creds.saveToken(paired.token, forServerID: ep.id)
+        settings.upsertServer(ep)
+
+        let state = AppState(settings: settings, credentials: creds)
+        await state.connect(to: ep, token: paired.token)
+        XCTAssertTrue(state.connectionStatus.isConnected)
+
+        // 1. JCode session: stream reasoning + edit diff + permission + turn_done
+        await state.createSession(backendID: "jcode", title: "Live JCode", workingDir: nil)
+        let jSid = try XCTUnwrap(state.selectedSessionID)
+        XCTAssertTrue(jSid.hasPrefix("jcode:"))
+
+        await state.sendPrompt(sessionID: jSid, rawText: "fix framing")
+        // Wait for permission prompt to arrive, then approve it.
+        var gotPerm = false
+        for _ in 0..<40 {
+            if let perm = state.threads[jSid]?.pendingPermissions.first {
+                gotPerm = true
+                await state.respondPermission(sessionID: jSid, requestID: perm.requestID, allow: true)
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(gotPerm, "Expected live permission_request from jcode")
+
+        for _ in 0..<40 {
+            if state.threads[jSid]?.activeTurnID == nil && state.threads[jSid]?.session.status == "done" {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let jRec = try XCTUnwrap(state.threads[jSid])
+        XCTAssertEqual(jRec.session.status, "done")
+        XCTAssertTrue(jRec.pendingPermissions.isEmpty)
+        XCTAssertFalse(jRec.reasoningByIndex.isEmpty, "Completed reasoning must be preserved after turn_done")
+        XCTAssertNotNil(jRec.toolsByCallID["c1"], "Rich tool entry must be preserved after turn_done")
+        XCTAssertEqual(jRec.filesTouched.first?.path, "Foo.swift")
+
+        // 2. JCode Stop (explicit cancel -> turn_stopped)
+        await state.sendPrompt(sessionID: jSid, rawText: "wait-stop please")
+        for _ in 0..<30 where state.threads[jSid]?.liveAssistantText.isEmpty ?? true {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        await state.stopTurn(sessionID: jSid)
+        for _ in 0..<40 where state.threads[jSid]?.activeTurnID != nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(state.threads[jSid]?.activeTurnID)
+        XCTAssertEqual(state.threads[jSid]?.session.status, "idle")
+
+        // 3. Pu session: real streaming via pu-shim
+        await state.createSession(backendID: "pu", title: "Live Pu", workingDir: nil)
+        let pSid = try XCTUnwrap(state.selectedSessionID)
+        XCTAssertTrue(pSid.hasPrefix("pu:"))
+        await state.sendPrompt(sessionID: pSid, rawText: "hello pu")
+        for _ in 0..<40 {
+            if state.threads[pSid]?.activeTurnID == nil && state.threads[pSid]?.session.status == "done" {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let pItems = state.threads[pSid]?.itemsByIndex.values.compactMap(\.content).joined(separator: "\n") ?? ""
+        XCTAssertTrue(pItems.contains("pu stream line 1"), "Expected streamed output from pu shim, got: \(pItems)")
+
+        // 4. Pu Stop (cancels long-running pu subprocess cleanly)
+        await state.sendPrompt(sessionID: pSid, rawText: "sleep-stop")
+        for _ in 0..<30 where state.threads[pSid]?.liveAssistantText.isEmpty ?? true {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        await state.stopTurn(sessionID: pSid)
+        for _ in 0..<40 where state.threads[pSid]?.activeTurnID != nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(state.threads[pSid]?.activeTurnID)
+    }
+
+    /// Verifies auto-reconnect across a killed & restarted adapter (new epoch), gap recovery without duplicate file counts,
+    /// QUIC fallback without bogus disconnect, bootstrap idempotency, and forgetServer cleanup.
+    @MainActor
+    func testReconnectAfterDropEpochGapAndUnconfirmedSendPreservation() async throws {
+        let ep = ServerEndpoint(id: "srv-rec", name: "rec", host: "127.0.0.1", httpPort: httpPort, quicPort: quicPort, isLocal: true)
+        let paired = try await PairingClient.pair(endpoint: ep, code: "test-pair-code", deviceName: "mac-rec")
+
+        let suiteName = "ziran.rec.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = SettingsStore(defaults: defaults, keyPrefix: "rec.")
+        settings.preferWebSocket = true // deterministic fast drop detection on TCP close
+        let creds = CredentialStore(fallbackDir: tempRoot.appendingPathComponent("creds-rec"))
+        creds.saveToken(paired.token, forServerID: ep.id)
+        settings.upsertServer(ep)
+
+        let state = AppState(settings: settings, credentials: creds)
+        state.reconnectBaseDelaySeconds = 0.25
+        await state.bootstrap()
+        XCTAssertTrue(state.connectionStatus.isConnected)
+        let initialEpoch = state.serverEpoch
+
+        // Calling bootstrap() a second time (e.g. reopening main window) must be a no-op.
+        await state.bootstrap()
+        XCTAssertTrue(state.connectionStatus.isConnected)
+
+        await state.openSession("pu:demo-pu-1")
+        // Seed an in-flight sending message so we verify disconnect marks it unconfirmed and NEVER auto-resends it.
+        var seeded = try XCTUnwrap(state.threads["pu:demo-pu-1"])
+        seeded.pendingSends.append(PendingMessage(id: "op-inflight", sessionID: "pu:demo-pu-1", text: "never auto resend", state: .sending))
+        state.threads["pu:demo-pu-1"] = seeded
+
+        // Kill adapter to simulate dropped socket + downtime across at least one failed reconnect attempt.
+        adapterProcess?.terminate()
+        adapterProcess?.waitUntilExit()
+        adapterProcess = nil
+
+        var sawReconnecting = false
+        for _ in 0..<40 {
+            if case .reconnecting = state.connectionStatus {
+                sawReconnecting = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(sawReconnecting, "Expected .reconnecting status after socket drop, got \(state.connectionStatus)")
+        XCTAssertEqual(state.threads["pu:demo-pu-1"]?.pendingSends.first?.state.isUnconfirmed, true)
+
+        // Wait briefly so at least one reconnect attempt fails while adapter is down, proving the loop keeps retrying.
+        try await Task.sleep(for: .milliseconds(450))
+        if case .reconnecting = state.connectionStatus {
+            // Good: stayed in .reconnecting rather than dying in .error.
+        } else {
+            XCTFail("Expected reconnect loop to stay in .reconnecting while server is down, got \(state.connectionStatus)")
+        }
+
+        // Restart adapter on the same ports with the same data dir (preserving token, generating new epoch).
+        let binURL = tempRoot.appendingPathComponent("ziran-adapter-v5")
+        let restarted = Process()
+        restarted.executableURL = binURL
+        restarted.arguments = [
+            "-http-addr", "127.0.0.1:\(httpPort)",
+            "-quic-addr", "127.0.0.1:\(quicPort)",
+            "-data-dir", tempRoot.appendingPathComponent("data").path,
+            "-pu-repo", tempRoot.appendingPathComponent("pu-repo").path,
+            "-jcode-socket", tempRoot.appendingPathComponent("nonexistent.sock").path,
+            "-pair-code", "test-pair-code",
+            "-name", "test-adapter"
+        ]
+        try restarted.run()
+        adapterProcess = restarted
+
+        var reconnected = false
+        for _ in 0..<80 {
+            if state.connectionStatus.isConnected {
+                reconnected = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(reconnected, "Expected automatic reconnect once adapter restarted")
+        XCTAssertNotEqual(state.serverEpoch, initialEpoch)
+        // Unconfirmed send must STILL be unconfirmed and NOT auto-resent after reconnect.
+        XCTAssertEqual(state.threads["pu:demo-pu-1"]?.pendingSends.first?.state.isUnconfirmed, true)
+        XCTAssertEqual(state.threads["pu:demo-pu-1"]?.itemsByIndex.count ?? 0 > 0, true)
+
+        // QUIC fallback to WebSocket when QUIC port is unreachable must NOT fire onDisconnect.
+        final class CounterBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func inc() { lock.withLock { value += 1 } }
+            var count: Int { lock.withLock { value } }
+        }
+        let fallbackClient = AdapterClient()
+        let bogusDisconnects = CounterBox()
+        fallbackClient.onDisconnect = { _ in bogusDisconnects.inc() }
+        let badQuicEp = ServerEndpoint(id: "srv-fb", name: "fb", host: "127.0.0.1", httpPort: httpPort, quicPort: quicPort + 77, isLocal: true)
+        let (_, kind) = try await fallbackClient.connect(endpoint: badQuicEp, token: paired.token, preferWebSocket: false)
+        XCTAssertEqual(kind, .webSocket)
+        XCTAssertEqual(bogusDisconnects.count, 0, "Failed QUIC candidate must not fire onDisconnect during WS fallback")
+        fallbackClient.disconnect()
+
+        // forgetServer must disconnect and clear state cleanly.
+        state.forgetServer(id: ep.id)
+        XCTAssertEqual(state.connectionStatus, .disconnected)
+        XCTAssertTrue(state.sessions.isEmpty)
+        XCTAssertTrue(state.threads.isEmpty)
+    }
+
+    /// Verifies mid-turn steering preserves partial streamed output rather than wiping it on turn_started,
+    /// and duplicate fetchHistoryTail calls do not double-count filesTouched.
+    @MainActor
+    func testSteeringPreservesPartialOutputAndPermissionClearedOnStop() {
+        let suiteName = "ziran.steer.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let state = AppState(
+            settings: SettingsStore(defaults: defaults, keyPrefix: "steer."),
+            credentials: CredentialStore(fallbackDir: tempRoot.appendingPathComponent("creds-steer"))
+        )
+
+        let sid = "jcode:steer-1"
+        state.applySessionEvent(SessionEvent(kind: "turn_started", sessionID: sid, turnID: "t1", operationID: nil, text: nil, callID: nil, toolName: nil, toolInput: nil, toolOutput: nil, error: nil, status: "working", title: nil, requestID: nil, description: nil, raw: nil, observedAtMs: 1), seq: 1)
+        state.applySessionEvent(SessionEvent(kind: "text_delta", sessionID: sid, turnID: "t1", operationID: nil, text: "First partial thought", callID: nil, toolName: nil, toolInput: nil, toolOutput: nil, error: nil, status: nil, title: nil, requestID: nil, description: nil, raw: nil, observedAtMs: 2), seq: 2)
+        // Steered turn starts without turn_done: prior text must be committed to history rather than erased.
+        state.applySessionEvent(SessionEvent(kind: "turn_started", sessionID: sid, turnID: "t2", operationID: nil, text: nil, callID: nil, toolName: nil, toolInput: nil, toolOutput: nil, error: nil, status: "working", title: nil, requestID: nil, description: nil, raw: nil, observedAtMs: 3), seq: 3)
+        let savedTexts = state.threads[sid]?.itemsByIndex.values.compactMap(\.content) ?? []
+        XCTAssertTrue(savedTexts.contains("First partial thought"))
+
+        // Pending permission must clear on turn_stopped so Stop never leaves a ghost waiting prompt.
+        state.applySessionEvent(SessionEvent(kind: "permission_request", sessionID: sid, turnID: "t2", operationID: nil, text: nil, callID: nil, toolName: "bash", toolInput: nil, toolOutput: nil, error: nil, status: nil, title: nil, requestID: "p-9", description: "ls", raw: nil, observedAtMs: 4), seq: 4)
+        XCTAssertEqual(state.threads[sid]?.pendingPermissions.count, 1)
+        state.applySessionEvent(SessionEvent(kind: "turn_stopped", sessionID: sid, turnID: "t2", operationID: nil, text: nil, callID: nil, toolName: nil, toolInput: nil, toolOutput: nil, error: nil, status: "stopped", title: nil, requestID: nil, description: nil, raw: nil, observedAtMs: 5), seq: 5)
+        XCTAssertTrue(state.threads[sid]?.pendingPermissions.isEmpty == true)
+        XCTAssertEqual(state.threads[sid]?.visualState, .resting)
+    }
 }

@@ -255,8 +255,7 @@ public struct SettingsView: View {
                                 }
                             }
                             Button("Forget") {
-                                appState.credentials.deleteToken(forServerID: srv.id)
-                                appState.settings.removeServer(id: srv.id)
+                                appState.forgetServer(id: srv.id)
                             }
                         }
                         .padding(.vertical, 4)

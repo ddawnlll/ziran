@@ -500,6 +500,11 @@ public final class WebSocketTransport: NSObject, WireTransport, URLSessionWebSoc
 
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             lock.lock()
+            if closed {
+                lock.unlock()
+                cont.resume(throwing: TransportError.cancelled)
+                return
+            }
             self.connectCont = cont
             lock.unlock()
             wsTask.resume()
@@ -537,6 +542,11 @@ public final class WebSocketTransport: NSObject, WireTransport, URLSessionWebSoc
 
         return try await withCheckedThrowingContinuation { cont in
             lock.lock()
+            if closed {
+                lock.unlock()
+                cont.resume(throwing: TransportError.notConnected)
+                return
+            }
             pendingReplies[env.id] = cont
             lock.unlock()
 

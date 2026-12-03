@@ -176,13 +176,26 @@ public struct SwarmAgentItem: Identifiable, Equatable, Sendable {
     public var visualState: ThreadVisualState
 }
 
+public struct CompletedReasoning: Equatable, Sendable {
+    public let text: String
+    public let durationSeconds: Int
+
+    public init(text: String, durationSeconds: Int) {
+        self.text = text
+        self.durationSeconds = durationSeconds
+    }
+}
+
 /// Complete client state for one open or cached thread.
 public struct ThreadRecord: Equatable, Sendable {
     public var session: SessionSummary
     public var totalMessageCount: Int
     public var itemsByIndex: [Int: HistoryItem]
+    public var toolsByCallID: [String: ToolCallEntry] = [:]
+    public var reasoningByIndex: [Int: CompletedReasoning] = [:]
     public var liveAssistantText: String = ""
     public var liveReasoningText: String = ""
+    public var reasoningStartedAt: Date?
     public var liveTools: [ToolCallEntry] = []
     public var activeTurnID: String?
     public var activeOperationID: String?

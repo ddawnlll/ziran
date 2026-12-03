@@ -51,7 +51,12 @@ public final class AppState {
     private var readingSetDebounceTask: Task<Void, Never>?
     private var reconnectAttempt: Int = 0
     private var intentionallyDisconnected: Bool = false
+    private var didBootstrap: Bool = false
+    private var connectedServerID: String?
     private let notificationsAllowed: Bool
+
+    /// Test-configurable base reconnect backoff in seconds (default 1.0s).
+    public var reconnectBaseDelaySeconds: Double = 1.0
 
     public init(
         settings: SettingsStore? = nil,
@@ -82,8 +87,10 @@ public final class AppState {
 
     // MARK: - Startup & Pairing
 
-    /// Probes localhost:7644 and reconnects to the active saved server if credentials exist.
+    /// Probes localhost:7644 and reconnects to the active saved server once per app lifecycle.
     public func bootstrap() async {
+        guard !didBootstrap else { return }
+        didBootstrap = true
         if notificationsAllowed {
             await requestNotificationPermissions()
         }
@@ -146,11 +153,17 @@ public final class AppState {
     }
 
     /// Connects to `endpoint` with `token`, negotiates capabilities, and fetches the initial session page.
-    public func connect(to endpoint: ServerEndpoint, token: String) async {
+    public func connect(to endpoint: ServerEndpoint, token: String, isAutoReconnect: Bool = false) async {
         intentionallyDisconnected = false
         reconnectTask?.cancel()
-        connectionStatus = .connecting
+        if !isAutoReconnect {
+            connectionStatus = .connecting
+        }
         lastConnectionError = nil
+
+        if let prevID = connectedServerID, prevID != endpoint.id {
+            resetWorkspaceState()
+        }
 
         do {
             let (hello, kind) = try await client.connect(
@@ -159,6 +172,7 @@ public final class AppState {
                 preferWebSocket: settings.preferWebSocket
             )
             reconnectAttempt = 0
+            connectedServerID = endpoint.id
             connectionStatus = .connected(kind)
             serverName = hello.name ?? endpoint.name
             adapterVersion = hello.adapterVersion ?? ""
@@ -178,9 +192,48 @@ public final class AppState {
                 await openSession(first.id)
             }
         } catch {
-            connectionStatus = .error(error.localizedDescription)
             lastConnectionError = error.localizedDescription
+            if isAutoReconnect && !intentionallyDisconnected {
+                connectionStatus = .reconnecting(error.localizedDescription)
+                scheduleReconnect()
+            } else {
+                connectionStatus = .error(error.localizedDescription)
+            }
         }
+    }
+
+    /// Reconnects to the currently active paired server using stored credentials.
+    public func reconnectActiveServer() async {
+        guard let ep = activeServer,
+              let token = credentials.loadToken(forServerID: ep.id) else { return }
+        await connect(to: ep, token: token)
+    }
+
+    /// Forgets a server, deleting its token and disconnecting cleanly if it is currently active.
+    public func forgetServer(id: String) {
+        let wasActive = (id == settings.activeServerID || id == connectedServerID)
+        credentials.deleteToken(forServerID: id)
+        settings.removeServer(id: id)
+        if wasActive {
+            disconnect()
+            connectedServerID = nil
+            resetWorkspaceState()
+            serverName = "not connected"
+            backends = []
+        }
+    }
+
+    /// Clears in-memory sessions and threads when switching or forgetting servers.
+    private func resetWorkspaceState() {
+        sessions = []
+        sessionsRevision = 0
+        sessionsTotalCount = 0
+        sessionsHasMore = false
+        sessionsNextCursor = ""
+        threads = [:]
+        modelsByBackend = [:]
+        selectedSessionID = nil
+        selectedPlace = nil
     }
 
     /// Disconnects cleanly without sending `operations.cancel` for any running turn.
@@ -215,10 +268,11 @@ public final class AppState {
         scheduleReconnect()
     }
 
+    /// Schedules an exponential-backoff auto-reconnect until connected or intentionally disconnected.
     private func scheduleReconnect() {
         reconnectTask?.cancel()
         reconnectAttempt += 1
-        let delay = min(15.0, pow(1.6, Double(min(reconnectAttempt, 6))))
+        let delay = min(15.0, reconnectBaseDelaySeconds * pow(1.6, Double(min(reconnectAttempt - 1, 6))))
         reconnectTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self, !self.intentionallyDisconnected else { return }
@@ -227,7 +281,7 @@ public final class AppState {
                   let token = self.credentials.loadToken(forServerID: ep.id) else {
                 return
             }
-            await self.connect(to: ep, token: token)
+            await self.connect(to: ep, token: token, isAutoReconnect: true)
         }
     }
 
@@ -469,17 +523,24 @@ public final class AppState {
         guard connectionStatus.isConnected else { return }
 
         let knownSeq = threads[sessionID]?.lastSeq ?? 0
+        let previousEpoch = threads[sessionID]?.epoch
         do {
             let sub = try await client.subscribe(sessionID: sessionID, afterSeq: knownSeq, limit: 400)
             var record = threads[sessionID] ?? ThreadRecord(session: SessionSummary(id: sessionID, status: "idle", updatedAtMs: 0))
+            let epochChanged = previousEpoch != nil && previousEpoch != sub.epoch
             record.epoch = sub.epoch
-            if sub.replay.gap {
-                // Gap reported: fetch an authoritative fresh page instead of guessing.
+
+            if sub.replay.gap || epochChanged {
+                // Gap or server epoch reset: discard stale local live state and reconcile authoritatively.
                 record.hasGap = true
+                record.lastSeq = sub.replay.latestSeq
                 record.liveAssistantText = ""
                 record.liveReasoningText = ""
+                record.reasoningStartedAt = nil
+                record.liveTools = []
+                record.pendingPermissions = []
                 threads[sessionID] = record
-                await fetchHistoryTail(sessionID: sessionID)
+                await fetchHistoryTail(sessionID: sessionID, replaceExisting: true)
             } else {
                 threads[sessionID] = record
                 if let events = sub.replay.events, !events.isEmpty {
@@ -487,8 +548,32 @@ public final class AppState {
                         applySessionEvent(entry.payload, seq: entry.seq)
                     }
                 }
+                var hasMore = sub.replay.hasMore
+                var pagesRemaining = 6
+                while hasMore && pagesRemaining > 0 {
+                    pagesRemaining -= 1
+                    let cursor = threads[sessionID]?.lastSeq ?? sub.replay.latestSeq
+                    let more = try await client.replay(sessionID: sessionID, afterSeq: cursor, limit: 400)
+                    if more.gap {
+                        if var gapRec = threads[sessionID] {
+                            gapRec.hasGap = true
+                            gapRec.lastSeq = more.latestSeq
+                            threads[sessionID] = gapRec
+                        }
+                        await fetchHistoryTail(sessionID: sessionID, replaceExisting: true)
+                        break
+                    }
+                    for entry in (more.events ?? []) {
+                        applySessionEvent(entry.payload, seq: entry.seq)
+                    }
+                    hasMore = more.hasMore && !(more.events ?? []).isEmpty
+                }
+                if var updated = threads[sessionID] {
+                    updated.lastSeq = max(updated.lastSeq, sub.replay.latestSeq)
+                    threads[sessionID] = updated
+                }
                 if threads[sessionID]?.itemsByIndex.isEmpty ?? true {
-                    await fetchHistoryTail(sessionID: sessionID)
+                    await fetchHistoryTail(sessionID: sessionID, replaceExisting: false)
                 }
             }
             if var updated = threads[sessionID] {
@@ -514,15 +599,22 @@ public final class AppState {
         }
     }
 
-    /// Loads the latest tail of history using `history.page` and `history.viewport`.
-    public func fetchHistoryTail(sessionID: String, limit: Int = 60) async {
+    /// Loads the latest tail of history using `history.page`, optionally replacing stale items and recomputing touched files.
+    public func fetchHistoryTail(sessionID: String, limit: Int = 60, replaceExisting: Bool = false) async {
         do {
             let page = try await client.historyPage(sessionID: sessionID, beforeIndex: 0, afterIndex: nil, limit: limit)
             var tr = threads[sessionID] ?? ThreadRecord(session: SessionSummary(id: sessionID, status: "idle", updatedAtMs: 0))
+            if replaceExisting {
+                tr.itemsByIndex.removeAll()
+                tr.filesTouched.removeAll()
+            }
             tr.totalMessageCount = page.totalCount
             for item in page.items {
+                let isNew = tr.itemsByIndex[item.index] == nil
                 tr.itemsByIndex[item.index] = item
-                ingestHistoryToolInfo(item, into: &tr)
+                if replaceExisting || isNew {
+                    ingestHistoryToolInfo(item, into: &tr)
+                }
             }
             tr.hasGap = false
             tr.isAuthoritative = true
@@ -652,14 +744,20 @@ public final class AppState {
         }
     }
 
-    public func respondPermission(sessionID: String, requestID: String, allow: Bool) async {
+    /// Sends a permission decision (`allow_once`, `allow_session`, or `deny`) for a pending tool approval.
+    public func respondPermission(sessionID: String, requestID: String, allow: Bool, alwaysInSession: Bool = false) async {
+        let decision = allow ? (alwaysInSession ? "allow_session" : "allow_once") : "deny"
+        await respondPermission(sessionID: sessionID, requestID: requestID, decision: decision)
+    }
+
+    /// Sends an explicit Wire v5 permission decision string for a pending tool approval.
+    public func respondPermission(sessionID: String, requestID: String, decision: String) async {
         guard capabilities(forSessionID: sessionID).permissions else { return }
         if var tr = threads[sessionID],
            let idx = tr.pendingPermissions.firstIndex(where: { $0.requestID == requestID }) {
             tr.pendingPermissions[idx].isSubmitting = true
             threads[sessionID] = tr
         }
-        let decision = allow ? "allow_once" : "deny"
         do {
             try await client.respondPermission(sessionID: sessionID, requestID: requestID, decision: decision)
             threads[sessionID]?.pendingPermissions.removeAll { $0.requestID == requestID }
@@ -785,9 +883,14 @@ public final class AppState {
 
         switch ev.kind {
         case "turn_started":
+            // Preserve partial streamed output if a mid-turn steer starts a fresh turn without turn_done.
+            if !tr.liveAssistantText.isEmpty || !tr.liveTools.isEmpty || !tr.liveReasoningText.isEmpty {
+                commitLiveTurnToHistory(&tr)
+            }
             tr.activeTurnID = ev.turnID
             tr.activeOperationID = ev.operationID
             tr.turnStartedAt = Date()
+            tr.reasoningStartedAt = nil
             tr.session.status = "working"
             tr.liveAssistantText = ""
             tr.liveReasoningText = ""
@@ -798,7 +901,12 @@ public final class AppState {
             }
 
         case "reasoning_delta":
-            if let t = ev.text { tr.liveReasoningText += t }
+            if let t = ev.text {
+                if tr.reasoningStartedAt == nil {
+                    tr.reasoningStartedAt = Date()
+                }
+                tr.liveReasoningText += t
+            }
 
         case "text_delta":
             if let t = ev.text { tr.liveAssistantText += t }
@@ -826,6 +934,7 @@ public final class AppState {
             let output = ev.toolOutput ?? ""
             let existingInput = tr.liveTools.first(where: { $0.id == cid })?.input ?? ev.toolInput ?? ""
             let parsed = ToolParser.parse(name: name, input: existingInput, output: output)
+            let resolvedEntry: ToolCallEntry
             if let idx = tr.liveTools.firstIndex(where: { $0.id == cid }) {
                 tr.liveTools[idx].output = output
                 tr.liveTools[idx].summary = parsed.summary
@@ -833,8 +942,9 @@ public final class AppState {
                 tr.liveTools[idx].isDone = true
                 tr.liveTools[idx].finishedAt = Date()
                 tr.liveTools[idx].presentation = parsed.presentation
+                resolvedEntry = tr.liveTools[idx]
             } else {
-                tr.liveTools.append(ToolCallEntry(
+                let entry = ToolCallEntry(
                     id: cid.isEmpty ? UUID().uuidString : cid,
                     name: name,
                     summary: parsed.summary,
@@ -845,8 +955,11 @@ public final class AppState {
                     finishedAt: Date(),
                     isDone: true,
                     presentation: parsed.presentation
-                ))
+                )
+                tr.liveTools.append(entry)
+                resolvedEntry = entry
             }
+            tr.toolsByCallID[resolvedEntry.id] = resolvedEntry
             if let touch = parsed.fileTouch {
                 upsertFileTouch(touch, into: &tr)
             }
@@ -882,6 +995,7 @@ public final class AppState {
         case "turn_done":
             tr.activeTurnID = nil
             tr.turnStartedAt = nil
+            tr.pendingPermissions.removeAll()
             tr.session.status = "done"
             commitLiveTurnToHistory(&tr)
             postLocalNotification(
@@ -895,14 +1009,17 @@ public final class AppState {
         case "turn_stopped":
             tr.activeTurnID = nil
             tr.turnStartedAt = nil
+            tr.pendingPermissions.removeAll()
             tr.session.status = "idle"
             commitLiveTurnToHistory(&tr)
 
         case "error":
             tr.activeTurnID = nil
             tr.turnStartedAt = nil
+            tr.pendingPermissions.removeAll()
             tr.session.status = "error"
             tr.lastError = ev.error ?? "agent error"
+            commitLiveTurnToHistory(&tr)
             postLocalNotification(
                 id: "err-\(sid)",
                 title: tr.session.title ?? sid,
@@ -941,24 +1058,34 @@ public final class AppState {
         tr.totalMessageCount = max(tr.totalMessageCount, nextIdx + 1)
     }
 
+    /// Moves completed live tools, reasoning, and assistant prose into indexed history items without losing rich tool state.
     private func commitLiveTurnToHistory(_ tr: inout ThreadRecord) {
+        let reasoningText = tr.liveReasoningText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reasoningDuration = max(1, Int((tr.reasoningStartedAt.map { Date().timeIntervalSince($0) } ?? 1).rounded()))
+        var reasoningAnchorIndex: Int?
+
         for tool in tr.liveTools {
+            var completedTool = tool
+            completedTool.isDone = true
+            tr.toolsByCallID[completedTool.id] = completedTool
             let idx = max(tr.totalMessageCount, (tr.itemsByIndex.keys.max() ?? -1) + 1)
+            if reasoningAnchorIndex == nil { reasoningAnchorIndex = idx }
             tr.itemsByIndex[idx] = HistoryItem(
                 index: idx,
                 role: "tool",
-                content: tool.output.isEmpty ? tool.input : tool.output,
+                content: completedTool.output.isEmpty ? completedTool.input : completedTool.output,
                 preview: nil,
-                byteLen: tool.output.utf8.count,
+                byteLen: completedTool.output.utf8.count,
                 stub: false,
-                toolCallID: tool.id,
-                toolName: tool.name,
-                timestampMs: Int64(tool.startedAt.timeIntervalSince1970 * 1000)
+                toolCallID: completedTool.id,
+                toolName: completedTool.name,
+                timestampMs: Int64(completedTool.startedAt.timeIntervalSince1970 * 1000)
             )
             tr.totalMessageCount = max(tr.totalMessageCount, idx + 1)
         }
         if !tr.liveAssistantText.isEmpty {
             let idx = max(tr.totalMessageCount, (tr.itemsByIndex.keys.max() ?? -1) + 1)
+            if reasoningAnchorIndex == nil { reasoningAnchorIndex = idx }
             tr.itemsByIndex[idx] = HistoryItem(
                 index: idx,
                 role: "assistant",
@@ -972,9 +1099,13 @@ public final class AppState {
             )
             tr.totalMessageCount = max(tr.totalMessageCount, idx + 1)
         }
+        if !reasoningText.isEmpty, let anchor = reasoningAnchorIndex {
+            tr.reasoningByIndex[anchor] = CompletedReasoning(text: reasoningText, durationSeconds: reasoningDuration)
+        }
         tr.liveTools = []
         tr.liveAssistantText = ""
         tr.liveReasoningText = ""
+        tr.reasoningStartedAt = nil
     }
 
     private func ingestHistoryToolInfo(_ item: HistoryItem, into tr: inout ThreadRecord) {
