@@ -64,10 +64,12 @@ type Session struct {
 // Message is one normalized conversation record.
 type Message struct {
 	Index       int    `json:"index"`
-	Role        string `json:"role"` // user | assistant | tool | system
+	Role        string `json:"role"` // user | assistant | tool | system | error
 	Content     string `json:"content"`
+	Reasoning   string `json:"reasoning,omitempty"`
 	ToolCallID  string `json:"tool_call_id,omitempty"`
 	ToolName    string `json:"tool_name,omitempty"`
+	ToolInput   string `json:"tool_input,omitempty"`
 	TimestampMs int64  `json:"timestamp_ms,omitempty"`
 }
 

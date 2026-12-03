@@ -42,19 +42,44 @@ type Driver struct {
 	cache map[string]cachedJCodeSession
 }
 
+func resolveSocketPath(explicit, jcodeHome string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if envSock := os.Getenv("JCODE_SOCKET"); envSock != "" {
+		return envSock
+	}
+	var candidates []string
+	if os.Getenv("JCODE_HOME") != "" && jcodeHome != "" {
+		candidates = append(candidates, filepath.Join(jcodeHome, "jcode.sock"))
+	}
+	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
+		candidates = append(candidates, filepath.Join(xdg, "jcode.sock"))
+	}
+	if tmp := os.TempDir(); tmp != "" {
+		candidates = append(candidates, filepath.Join(tmp, "jcode.sock"))
+	}
+	if jcodeHome != "" {
+		candidates = append(candidates, filepath.Join(jcodeHome, "jcode.sock"))
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			return c
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates[0]
+	}
+	return ""
+}
+
 func New(cfg Config) *Driver {
 	home, _ := os.UserHomeDir()
 	jcodeHome := os.Getenv("JCODE_HOME")
 	if jcodeHome == "" && home != "" {
 		jcodeHome = filepath.Join(home, ".jcode")
 	}
-	if cfg.SocketPath == "" {
-		if envSock := os.Getenv("JCODE_SOCKET"); envSock != "" {
-			cfg.SocketPath = envSock
-		} else if jcodeHome != "" {
-			cfg.SocketPath = filepath.Join(jcodeHome, "jcode.sock")
-		}
-	}
+	cfg.SocketPath = resolveSocketPath(cfg.SocketPath, jcodeHome)
 	if cfg.SessionsDir == "" && jcodeHome != "" {
 		cfg.SessionsDir = filepath.Join(jcodeHome, "sessions")
 	}
@@ -109,11 +134,24 @@ func (d *Driver) Info(ctx context.Context) (agentsdk.BackendInfo, error) {
 }
 
 func (d *Driver) dialSocket(ctx context.Context) (net.Conn, error) {
-	if d.cfg.SocketPath == "" {
+	sockPath := d.cfg.SocketPath
+	if sockPath != "" {
+		if _, err := os.Stat(sockPath); err != nil {
+			home, _ := os.UserHomeDir()
+			jcodeHome := os.Getenv("JCODE_HOME")
+			if jcodeHome == "" && home != "" {
+				jcodeHome = filepath.Join(home, ".jcode")
+			}
+			if resolved := resolveSocketPath("", jcodeHome); resolved != "" {
+				sockPath = resolved
+			}
+		}
+	}
+	if sockPath == "" {
 		return nil, fmt.Errorf("%w: jcode socket path not configured", agentsdk.ErrUnavailable)
 	}
 	dialer := net.Dialer{Timeout: 3 * time.Second}
-	return dialer.DialContext(ctx, "unix", d.cfg.SocketPath)
+	return dialer.DialContext(ctx, "unix", sockPath)
 }
 
 func writeNDJSON(conn net.Conn, v any) error {
@@ -170,6 +208,7 @@ func (d *Driver) ListSessions(_ context.Context) ([]agentsdk.Session, error) {
 			var doc struct {
 				ID              string            `json:"id"`
 				Title           string            `json:"title"`
+				ShortName       string            `json:"short_name"`
 				Status          string            `json:"status"`
 				WorkingDir      string            `json:"working_dir"`
 				ParentSessionID string            `json:"parent_session_id"`
@@ -180,8 +219,12 @@ func (d *Driver) ListSessions(_ context.Context) ([]agentsdk.Session, error) {
 				if doc.ID != "" {
 					sid = doc.ID
 				}
-				if doc.Title != "" {
+				if doc.Title != "" && !strings.HasPrefix(doc.Title, "session_") {
 					title = doc.Title
+				} else if firstPrompt := extractFirstUserPrompt(b); firstPrompt != "" {
+					title = firstPrompt
+				} else if doc.ShortName != "" {
+					title = doc.ShortName
 				}
 				if doc.Status != "" {
 					status = doc.Status
@@ -234,9 +277,9 @@ func (d *Driver) GetHistory(ctx context.Context, sessionID string, offset, limit
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	id := d.nextID.Add(1)
 	if err := writeNDJSON(conn, map[string]any{
-		"type":                   "resume_session",
+		"type":                   "subscribe",
 		"id":                     id,
-		"session_id":             sessionID,
+		"target_session_id":      sessionID,
 		"continue_on_disconnect": true,
 	}); err != nil {
 		return agentsdk.HistoryPage{}, err
@@ -263,36 +306,251 @@ func (d *Driver) GetHistory(ctx context.Context, sessionID string, offset, limit
 	return agentsdk.HistoryPage{Messages: []agentsdk.Message{}}, nil
 }
 
+type jcodeContentBlock struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	ToolUseID string          `json:"tool_use_id"`
+	Content   json.RawMessage `json:"content"`
+}
+
+type jcodeToolCallMeta struct {
+	Name  string
+	Input string
+}
+
+func extractFirstUserPrompt(raw []byte) string {
+	msgs, ok := parseJCodeSessionMessages(raw)
+	if !ok {
+		return ""
+	}
+	for _, m := range msgs {
+		if m.Role != "user" {
+			continue
+		}
+		for _, line := range strings.Split(m.Content, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			trimmed = strings.TrimLeft(trimmed, "# ")
+			if trimmed == "" {
+				continue
+			}
+			runes := []rune(trimmed)
+			if len(runes) > 64 {
+				return string(runes[:64]) + "…"
+			}
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func compactRawJSON(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	return trimmed
+}
+
+func extractBlockTextContent(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var blocks []jcodeContentBlock
+	if json.Unmarshal(raw, &blocks) == nil {
+		var sb strings.Builder
+		for _, b := range blocks {
+			if b.Text != "" {
+				sb.WriteString(b.Text)
+			}
+		}
+		return sb.String()
+	}
+	return trimmed
+}
+
+func parseJCodeTimestampMs(ts string) int64 {
+	if ts == "" {
+		return 0
+	}
+	if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+		return t.UnixMilli()
+	}
+	return 0
+}
+
+func isJCodeInternalNoise(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	return strings.HasPrefix(trimmed, "<system-reminder>") ||
+		strings.HasPrefix(trimmed, "[Attached image associated with the preceding tool result:")
+}
+
 func parseJCodeSessionMessages(raw []byte) ([]agentsdk.Message, bool) {
 	var doc struct {
 		Messages []struct {
-			Role       string `json:"role"`
-			Content    any    `json:"content"`
-			ToolName   string `json:"tool_name"`
-			ToolCallID string `json:"tool_call_id"`
+			Role        string          `json:"role"`
+			DisplayRole string          `json:"display_role"`
+			Timestamp   string          `json:"timestamp"`
+			Content     json.RawMessage `json:"content"`
+			Reasoning   string          `json:"reasoning"`
+			ToolName    string          `json:"tool_name"`
+			ToolCallID  string          `json:"tool_call_id"`
+			ToolInput   string          `json:"tool_input"`
+			ToolData    *struct {
+				ID    string          `json:"id"`
+				Name  string          `json:"name"`
+				Input json.RawMessage `json:"input"`
+			} `json:"tool_data"`
 		} `json:"messages"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
 		return nil, false
 	}
+
+	toolMap := make(map[string]jcodeToolCallMeta)
 	msgs := make([]agentsdk.Message, 0, len(doc.Messages))
-	for i, m := range doc.Messages {
-		content := ""
-		switch v := m.Content.(type) {
-		case string:
-			content = v
-		default:
-			if b, err := json.Marshal(v); err == nil {
-				content = string(b)
-			}
+
+	for _, m := range doc.Messages {
+		tsMs := parseJCodeTimestampMs(m.Timestamp)
+		effRole := m.Role
+		if m.DisplayRole == "system" {
+			effRole = "system"
 		}
-		msgs = append(msgs, agentsdk.Message{
-			Index:      i,
-			Role:       m.Role,
-			Content:    content,
-			ToolName:   m.ToolName,
-			ToolCallID: m.ToolCallID,
-		})
+
+		// Case 1: content is already a plain string (socket HistoryMessage or legacy/test fixture).
+		var plain string
+		if json.Unmarshal(m.Content, &plain) == nil {
+			if (effRole == "user" || effRole == "system") && isJCodeInternalNoise(plain) {
+				continue
+			}
+			tName := m.ToolName
+			tCallID := m.ToolCallID
+			tInput := m.ToolInput
+			if m.ToolData != nil {
+				if tCallID == "" {
+					tCallID = m.ToolData.ID
+				}
+				if tName == "" {
+					tName = m.ToolData.Name
+				}
+				if tInput == "" {
+					tInput = compactRawJSON(m.ToolData.Input)
+				}
+			}
+			msgs = append(msgs, agentsdk.Message{
+				Index:       len(msgs),
+				Role:        effRole,
+				Content:     plain,
+				Reasoning:   m.Reasoning,
+				ToolCallID:  tCallID,
+				ToolName:    tName,
+				ToolInput:   tInput,
+				TimestampMs: tsMs,
+			})
+			continue
+		}
+
+		// Case 2: content is an array of JCode ContentBlock objects.
+		var blocks []jcodeContentBlock
+		if json.Unmarshal(m.Content, &blocks) == nil {
+			var textBuf strings.Builder
+			var reasoningBuf strings.Builder
+
+			flushText := func() {
+				txt := textBuf.String()
+				rsn := strings.TrimSpace(reasoningBuf.String())
+				textBuf.Reset()
+				reasoningBuf.Reset()
+				if txt == "" && rsn == "" {
+					return
+				}
+				if (effRole == "user" || effRole == "system") && isJCodeInternalNoise(txt) && rsn == "" {
+					return
+				}
+				msgs = append(msgs, agentsdk.Message{
+					Index:       len(msgs),
+					Role:        effRole,
+					Content:     txt,
+					Reasoning:   rsn,
+					TimestampMs: tsMs,
+				})
+			}
+
+			for _, b := range blocks {
+				switch b.Type {
+				case "text":
+					if isJCodeInternalNoise(b.Text) {
+						continue
+					}
+					textBuf.WriteString(b.Text)
+				case "reasoning", "reasoning_trace":
+					if b.Text != "" {
+						if reasoningBuf.Len() > 0 && !strings.HasSuffix(reasoningBuf.String(), "\n") {
+							reasoningBuf.WriteByte('\n')
+						}
+						reasoningBuf.WriteString(b.Text)
+					}
+				case "tool_use":
+					if b.ID != "" {
+						toolMap[b.ID] = jcodeToolCallMeta{
+							Name:  b.Name,
+							Input: compactRawJSON(b.Input),
+						}
+					}
+				case "tool_result":
+					flushText()
+					meta := toolMap[b.ToolUseID]
+					tName := meta.Name
+					if tName == "" {
+						tName = "tool"
+					}
+					resText := extractBlockTextContent(b.Content)
+					msgs = append(msgs, agentsdk.Message{
+						Index:       len(msgs),
+						Role:        "tool",
+						Content:     resText,
+						ToolCallID:  b.ToolUseID,
+						ToolName:    tName,
+						ToolInput:   meta.Input,
+						TimestampMs: tsMs,
+					})
+				case "anthropic_thinking", "open_a_i_reasoning", "open_a_i_compaction", "image", "tool_reference":
+					// Skip opaque/binary/encrypted blocks rather than dumping raw JSON into prose.
+				default:
+					if b.Text != "" && !isJCodeInternalNoise(b.Text) {
+						textBuf.WriteString(b.Text)
+					}
+				}
+			}
+			flushText()
+			continue
+		}
+
+		// Case 3: unexpected object/number fallback — extract text if object has "text" field.
+		if text := extractBlockTextContent(m.Content); text != "" && !isJCodeInternalNoise(text) {
+			msgs = append(msgs, agentsdk.Message{
+				Index:       len(msgs),
+				Role:        effRole,
+				Content:     text,
+				ToolCallID:  m.ToolCallID,
+				ToolName:    m.ToolName,
+				TimestampMs: tsMs,
+			})
+		}
 	}
 	return msgs, true
 }
@@ -374,18 +632,29 @@ func (d *Driver) SendTurn(ctx context.Context, req agentsdk.TurnRequest, emit ag
 	turnID := fmt.Sprintf("jc-turn-%d", time.Now().UnixNano())
 
 	// Always attach with continue_on_disconnect: true (non-negotiable rule).
+	resumeID := d.nextID.Add(1)
 	if err := writeNDJSON(conn, map[string]any{
-		"type":                   "resume_session",
-		"id":                     d.nextID.Add(1),
-		"session_id":             req.SessionID,
+		"type":                   "subscribe",
+		"id":                     resumeID,
+		"target_session_id":      req.SessionID,
 		"continue_on_disconnect": true,
 	}); err != nil {
 		_ = conn.Close()
 		return agentsdk.TurnResult{}, err
 	}
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err := waitForJCodeAckOrDone(sc, resumeID); err != nil {
+		_ = conn.Close()
+		return agentsdk.TurnResult{}, err
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+
+	msgID := d.nextID.Add(1)
 	msgFrame := map[string]any{
 		"type":       "message",
-		"id":         d.nextID.Add(1),
+		"id":         msgID,
 		"session_id": req.SessionID,
 		"content":    req.Text,
 	}
@@ -421,18 +690,19 @@ func (d *Driver) SendTurn(ctx context.Context, req agentsdk.TurnRequest, emit ag
 			d.mu.Unlock()
 			_ = conn.Close()
 		}()
-		sc := bufio.NewScanner(conn)
-		sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+		liveInputs := make(map[string]string)
 		for sc.Scan() {
 			var f struct {
-				Type        string `json:"type"`
-				Text        string `json:"text"`
-				CallID      string `json:"call_id"`
-				Name        string `json:"name"`
-				Output      string `json:"output"`
-				Message     string `json:"message"`
-				RequestID   string `json:"request_id"`
-				Description string `json:"description"`
+				ID          uint64          `json:"id"`
+				Type        string          `json:"type"`
+				Text        string          `json:"text"`
+				CallID      string          `json:"call_id"`
+				Name        string          `json:"name"`
+				Input       json.RawMessage `json:"input"`
+				Output      string          `json:"output"`
+				Message     string          `json:"message"`
+				RequestID   string          `json:"request_id"`
+				Description string          `json:"description"`
 			}
 			if json.Unmarshal(sc.Bytes(), &f) != nil {
 				continue
@@ -448,25 +718,45 @@ func (d *Driver) SendTurn(ctx context.Context, req agentsdk.TurnRequest, emit ag
 					emit(agentsdk.Event{Kind: "reasoning_delta", SessionID: req.SessionID, TurnID: turnID, OperationID: req.OperationID, Text: f.Text, ObservedMs: now})
 				}
 			case "tool_start":
+				inStr := compactRawJSON(f.Input)
+				if f.CallID != "" && inStr != "" {
+					liveInputs[f.CallID] = inStr
+				}
 				if emit != nil {
-					emit(agentsdk.Event{Kind: "tool_start", SessionID: req.SessionID, TurnID: turnID, OperationID: req.OperationID, CallID: f.CallID, ToolName: f.Name, ObservedMs: now})
+					emit(agentsdk.Event{Kind: "tool_start", SessionID: req.SessionID, TurnID: turnID, OperationID: req.OperationID, CallID: f.CallID, ToolName: f.Name, ToolInput: inStr, ObservedMs: now})
+				}
+			case "tool_call":
+				inStr := compactRawJSON(f.Input)
+				if f.CallID != "" && inStr != "" {
+					liveInputs[f.CallID] = inStr
 				}
 			case "tool_done":
+				inStr := compactRawJSON(f.Input)
+				if inStr == "" && f.CallID != "" {
+					inStr = liveInputs[f.CallID]
+				}
 				if emit != nil {
-					emit(agentsdk.Event{Kind: "tool_done", SessionID: req.SessionID, TurnID: turnID, OperationID: req.OperationID, CallID: f.CallID, ToolName: f.Name, ToolOutput: f.Output, ObservedMs: now})
+					emit(agentsdk.Event{Kind: "tool_done", SessionID: req.SessionID, TurnID: turnID, OperationID: req.OperationID, CallID: f.CallID, ToolName: f.Name, ToolInput: inStr, ToolOutput: f.Output, ObservedMs: now})
 				}
 			case "permission_request":
 				if emit != nil {
 					emit(agentsdk.Event{Kind: "permission_request", SessionID: req.SessionID, TurnID: turnID, RequestID: f.RequestID, ToolName: f.Name, Description: f.Description, ObservedMs: now})
 				}
 			case "done", "turn_done":
+				if f.ID == resumeID {
+					continue
+				}
 				if emit != nil {
 					emit(agentsdk.Event{Kind: "turn_done", SessionID: req.SessionID, TurnID: turnID, OperationID: req.OperationID, Status: "done", ObservedMs: now})
 				}
 				return
 			case "cancelled", "turn_stopped":
 				if emit != nil {
-					emit(agentsdk.Event{Kind: "turn_stopped", SessionID: req.SessionID, TurnID: turnID, OperationID: req.OperationID, Status: "stopped", ObservedMs: now})
+					if f.Message != "" {
+						emit(agentsdk.Event{Kind: "error", SessionID: req.SessionID, TurnID: turnID, OperationID: req.OperationID, Error: f.Message, ObservedMs: now})
+					} else {
+						emit(agentsdk.Event{Kind: "turn_stopped", SessionID: req.SessionID, TurnID: turnID, OperationID: req.OperationID, Status: "stopped", ObservedMs: now})
+					}
 				}
 				return
 			case "error":
@@ -509,24 +799,77 @@ func (d *Driver) CancelTurn(ctx context.Context, sessionID string) error {
 	})
 }
 
+func waitForJCodeAckOrDone(sc *bufio.Scanner, targetID uint64) error {
+	for sc.Scan() {
+		var frame struct {
+			ID      uint64 `json:"id"`
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(sc.Bytes(), &frame) != nil {
+			continue
+		}
+		if frame.ID != 0 && frame.ID != targetID {
+			continue
+		}
+		if frame.Type == "error" {
+			return fmt.Errorf("jcode: %s", frame.Message)
+		}
+		if frame.Type == "done" || frame.Type == "model_changed" || frame.Type == "reasoning_effort_changed" {
+			return nil
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: jcode closed before done", agentsdk.ErrUnavailable)
+}
+
 func (d *Driver) ListModels(ctx context.Context) ([]agentsdk.ModelRoute, error) {
 	conn, err := d.dialSocket(ctx)
 	if err != nil {
 		return []agentsdk.ModelRoute{}, nil
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+
+	subID := d.nextID.Add(1)
 	if err := writeNDJSON(conn, map[string]any{
-		"type": "get_model_catalog",
-		"id":   d.nextID.Add(1),
+		"type":                   "subscribe",
+		"id":                     subID,
+		"working_dir":            os.TempDir(),
+		"continue_on_disconnect": true,
 	}); err != nil {
 		return nil, err
 	}
-	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	if err := waitForJCodeAckOrDone(sc, subID); err != nil {
+		return []agentsdk.ModelRoute{}, nil
+	}
+
+	catID := d.nextID.Add(1)
+	if err := writeNDJSON(conn, map[string]any{
+		"type":                    "get_model_catalog",
+		"id":                      catID,
+		"subscribe_usage_updates": false,
+	}); err != nil {
+		return nil, err
+	}
 	for sc.Scan() {
 		var frame struct {
-			Type   string `json:"type"`
+			ID             uint64 `json:"id"`
+			Type           string `json:"type"`
+			Message        string `json:"message"`
+			AvailableModel []string `json:"available_models"`
+			AvailRoutes    []struct {
+				Model     string `json:"model"`
+				Provider  string `json:"provider"`
+				APIMethod string `json:"api_method"`
+				Available bool   `json:"available"`
+				Detail    string `json:"detail"`
+			} `json:"available_model_routes"`
 			Routes []struct {
 				Model     string `json:"model"`
 				Provider  string `json:"provider"`
@@ -535,15 +878,35 @@ func (d *Driver) ListModels(ctx context.Context) ([]agentsdk.ModelRoute, error) 
 				Detail    string `json:"detail"`
 			} `json:"routes"`
 		}
-		if json.Unmarshal(sc.Bytes(), &frame) == nil && len(frame.Routes) > 0 {
-			out := make([]agentsdk.ModelRoute, 0, len(frame.Routes))
-			for _, r := range frame.Routes {
+		if json.Unmarshal(sc.Bytes(), &frame) != nil {
+			continue
+		}
+		if frame.Type == "error" && (frame.ID == 0 || frame.ID == catID) {
+			return []agentsdk.ModelRoute{}, nil
+		}
+		rawRoutes := frame.AvailRoutes
+		if len(rawRoutes) == 0 {
+			rawRoutes = frame.Routes
+		}
+		if len(rawRoutes) > 0 {
+			out := make([]agentsdk.ModelRoute, 0, len(rawRoutes))
+			for _, r := range rawRoutes {
 				out = append(out, agentsdk.ModelRoute{
 					Model:     r.Model,
 					Provider:  r.Provider,
 					APIMethod: r.APIMethod,
 					Available: r.Available,
 					Detail:    r.Detail,
+				})
+			}
+			return out, nil
+		}
+		if len(frame.AvailableModel) > 0 && (frame.ID == 0 || frame.ID == catID) {
+			out := make([]agentsdk.ModelRoute, 0, len(frame.AvailableModel))
+			for _, m := range frame.AvailableModel {
+				out = append(out, agentsdk.ModelRoute{
+					Model:     m,
+					Available: true,
 				})
 			}
 			return out, nil
@@ -558,25 +921,50 @@ func (d *Driver) SetModel(ctx context.Context, sessionID, model, provider, effor
 		return err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+
+	resID := d.nextID.Add(1)
+	if err := writeNDJSON(conn, map[string]any{
+		"type":                   "subscribe",
+		"id":                     resID,
+		"target_session_id":      sessionID,
+		"continue_on_disconnect": true,
+	}); err != nil {
+		return err
+	}
+	if err := waitForJCodeAckOrDone(sc, resID); err != nil {
+		return err
+	}
+
 	if model != "" {
+		mID := d.nextID.Add(1)
 		if err := writeNDJSON(conn, map[string]any{
-			"type":       "set_model",
-			"id":         d.nextID.Add(1),
-			"session_id": sessionID,
-			"model":      model,
-			"provider":   provider,
+			"type":     "set_model",
+			"id":       mID,
+			"model":    model,
+			"provider": provider,
 		}); err != nil {
+			return err
+		}
+		if err := waitForJCodeAckOrDone(sc, mID); err != nil {
 			return err
 		}
 	}
 	if effort != "" {
-		return writeNDJSON(conn, map[string]any{
-			"type":             "set_reasoning_effort",
-			"id":               d.nextID.Add(1),
-			"session_id":       sessionID,
-			"reasoning_effort": effort,
-		})
+		eID := d.nextID.Add(1)
+		if err := writeNDJSON(conn, map[string]any{
+			"type":   "set_reasoning_effort",
+			"id":     eID,
+			"effort": effort,
+		}); err != nil {
+			return err
+		}
+		if err := waitForJCodeAckOrDone(sc, eID); err != nil {
+			return err
+		}
 	}
 	return nil
 }

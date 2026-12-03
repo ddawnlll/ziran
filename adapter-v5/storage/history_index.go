@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"dev.ziran/adapter-v5/agentsdk"
@@ -38,9 +39,22 @@ type indexedHistory struct {
 	metas   []indexedMeta
 }
 
+const historySchemaVersion = "v2"
+
 func OpenHistoryIndex(rootDir string) (*HistoryIndex, error) {
 	if err := os.MkdirAll(rootDir, 0o755); err != nil {
 		return nil, err
+	}
+	verPath := filepath.Join(rootDir, "history_format.ver")
+	if b, err := os.ReadFile(verPath); err != nil || strings.TrimSpace(string(b)) != historySchemaVersion {
+		if entries, err := os.ReadDir(rootDir); err == nil {
+			for _, ent := range entries {
+				if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".history.jsonl") {
+					_ = os.Remove(filepath.Join(rootDir, ent.Name()))
+				}
+			}
+		}
+		_ = os.WriteFile(verPath, []byte(historySchemaVersion+"\n"), 0o644)
 	}
 	return &HistoryIndex{
 		rootDir:  rootDir,
@@ -112,7 +126,14 @@ func (h *HistoryIndex) Sync(sessionID string, messages []agentsdk.Message) error
 	defer ih.mu.Unlock()
 
 	if len(messages) == len(ih.metas) {
-		return nil
+		if len(messages) == 0 {
+			return nil
+		}
+		lastNew := messages[len(messages)-1]
+		lastOld := ih.metas[len(ih.metas)-1]
+		if lastOld.ByteLen == len(lastNew.Content) && lastOld.Role == lastNew.Role && lastOld.ToolName == lastNew.ToolName {
+			return nil
+		}
 	}
 
 	// Append-only fast path when new messages were added at the tail.
@@ -298,9 +319,11 @@ func (h *HistoryIndex) Page(sessionID string, beforeIndex, afterIndex, limit, ma
 			Index:       i,
 			Role:        m.Role,
 			Content:     m.Content,
+			Reasoning:   m.Reasoning,
 			ByteLen:     len(m.Content),
 			ToolCallID:  m.ToolCallID,
 			ToolName:    m.ToolName,
+			ToolInput:   m.ToolInput,
 			TimestampMs: m.TimestampMs,
 		})
 		usedBytes += len(m.Content)
@@ -374,10 +397,12 @@ func (h *HistoryIndex) Viewport(sessionID string, startIdx, endIdx, overscan, pr
 				Index:       i,
 				Role:        m.Role,
 				Content:     m.Content,
+				Reasoning:   m.Reasoning,
 				ByteLen:     meta.ByteLen,
 				Stub:        false,
 				ToolCallID:  m.ToolCallID,
 				ToolName:    m.ToolName,
+				ToolInput:   m.ToolInput,
 				TimestampMs: m.TimestampMs,
 			})
 		} else {

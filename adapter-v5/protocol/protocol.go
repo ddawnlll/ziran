@@ -187,11 +187,13 @@ type HistoryItem struct {
 	Index       int    `json:"index"`
 	Role        string `json:"role"`
 	Content     string `json:"content,omitempty"`
+	Reasoning   string `json:"reasoning,omitempty"`
 	Preview     string `json:"preview,omitempty"`
 	ByteLen     int    `json:"byte_len"`
 	Stub        bool   `json:"stub,omitempty"`
 	ToolCallID  string `json:"tool_call_id,omitempty"`
 	ToolName    string `json:"tool_name,omitempty"`
+	ToolInput   string `json:"tool_input,omitempty"`
 	TimestampMs int64  `json:"timestamp_ms,omitempty"`
 }
 

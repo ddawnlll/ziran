@@ -410,18 +410,38 @@ func (g *Gateway) collectBackends(ctx context.Context) []agentsdk.BackendInfo {
 	return infos
 }
 
+// BackendHealth probes registered backends with a short timeout for /health and ServerInfoMap.
+func (g *Gateway) BackendHealth(ctx context.Context) (jcodeConnected bool, jcodeVersion string, anyHealthy bool, backends []string) {
+	probeCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	infos := g.collectBackends(probeCtx)
+	backends = make([]string, 0, len(infos))
+	for _, info := range infos {
+		backends = append(backends, info.ID)
+		if info.Healthy {
+			anyHealthy = true
+		}
+		if info.ID == "jcode" {
+			jcodeConnected = info.Healthy
+			jcodeVersion = info.Version
+		}
+	}
+	return jcodeConnected, jcodeVersion, anyHealthy || len(infos) == 0, backends
+}
+
 // ServerInfoMap returns the v4/v5 compatible server metadata object.
 func (g *Gateway) ServerInfoMap() map[string]any {
+	_, jcodeVersion, anyHealthy, _ := g.BackendHealth(context.Background())
 	return map[string]any{
 		"server_id":              g.state.ServerID(),
 		"name":                   g.cfg.ServerName,
 		"adapter_version":        Version,
 		"protocol_version":       protocol.VersionV5,
 		"min_protocol_version":   protocol.MinVersion,
-		"jcode_version":          "",
+		"jcode_version":          jcodeVersion,
 		"jcode_protocol_version": 0,
 		"jcode_capabilities":     []string{},
-		"healthy":                true,
+		"healthy":                anyHealthy,
 		"capabilities":           protocol.GatewayCapabilities,
 		"started_at_ms":          g.started,
 	}
@@ -764,12 +784,21 @@ func (g *Gateway) handleSessionsUnsubscribe(client *ClientSession, v int, env pr
 	if sid == "" {
 		sid = env.SessionID
 	}
+	target := sid
+	if _, _, gid, err := g.SplitSessionID(sid, env.BackendID); err == nil {
+		target = gid
+	}
 	g.subMu.Lock()
-	if set, ok := g.sessionSub[sid]; ok {
+	if set, ok := g.sessionSub[target]; ok {
 		delete(set, client)
 	}
+	if target != sid {
+		if set, ok := g.sessionSub[sid]; ok {
+			delete(set, client)
+		}
+	}
 	g.subMu.Unlock()
-	return protocol.NewResponse(v, env.ID, "sessions.unsubscribe", map[string]any{"session_id": sid})
+	return protocol.NewResponse(v, env.ID, "sessions.unsubscribe", map[string]any{"session_id": target})
 }
 
 func (g *Gateway) handleEventsReplay(v int, env protocol.Envelope) protocol.Envelope {

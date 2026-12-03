@@ -56,6 +56,7 @@ func (h *HTTPServer) Close() error {
 }
 
 func (h *HTTPServer) handleHealth(w http.ResponseWriter, r *http.Request) {
+	jcodeConnected, _, _, backends := h.gw.BackendHealth(r.Context())
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":                   true,
@@ -63,7 +64,8 @@ func (h *HTTPServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"protocol_version":     protocol.VersionV5,
 		"min_protocol_version": protocol.MinVersion,
 		"min_version":          protocol.MinVersion,
-		"jcode_connected":      true,
+		"jcode_connected":      jcodeConnected,
+		"backends":             backends,
 		"capabilities":         protocol.GatewayCapabilities,
 	})
 }
