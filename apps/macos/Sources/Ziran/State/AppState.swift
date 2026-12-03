@@ -33,6 +33,7 @@ public final class AppState {
     public var serverEpoch: String = ""
     public var backends: [BackendInfo] = []
     public var localAdapterProbe: (endpoint: ServerEndpoint, health: HealthProbeResult)?
+    public var localLaunchStatus: String?
     public var lastConnectionError: String?
 
     // Sessions & Threads
@@ -99,9 +100,29 @@ public final class AppState {
            let ep = settings.servers.first(where: { $0.id == activeID }),
            let token = credentials.loadToken(forServerID: ep.id) {
             await connect(to: ep, token: token)
-        } else if settings.servers.isEmpty {
+        } else {
             showStartSheet = true
         }
+    }
+
+    /// True when the active saved server currently has a stored bearer token.
+    public var hasStoredTokenForActiveServer: Bool {
+        guard let ep = activeServer else { return false }
+        return credentials.loadToken(forServerID: ep.id) != nil
+    }
+
+    /// Selects a sidebar place, toggling it off when clicked again so unpaired or empty workspaces never dead-end.
+    public func toggleSidebarPlace(_ place: SidebarPlace) {
+        if selectedPlace == place {
+            selectedPlace = nil
+            return
+        }
+        if place == .swarm, let sid = selectedSessionID, capabilities(forSessionID: sid).swarm {
+            selectedPlace = nil
+            threadSubView = .swarm
+            return
+        }
+        selectedPlace = place
     }
 
     /// Probes `http://localhost:7644/health` to surface a local adapter without requiring a code entry if open.
@@ -128,28 +149,63 @@ public final class AppState {
         await connect(to: stored, token: res.token)
     }
 
-    /// Connects to a paired local adapter if a token is stored, or pairs with localhost:7644 using default local code.
-    public func connectLocalAdapter(codeOverride: String? = nil, httpPort: Int = 7644, quicPort: Int = 7645) async throws {
-        if httpPort == 7644 && localAdapterProbe == nil {
-            await probeLocalAdapter()
-        }
-        let local = (httpPort == 7644 ? localAdapterProbe?.endpoint : nil)
-            ?? ServerEndpoint(id: "local-default", name: "localhost", host: "localhost", httpPort: httpPort, quicPort: quicPort, useTLS: false, isLocal: true)
-        guard let _ = await PairingClient.probeHealth(endpoint: local) else {
-            throw NSError(
-                domain: "ZiranLocalPairing",
-                code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "No local adapter listening on \(local.displayAddress). Start ziran-adapter-v5 and try again."]
-            )
-        }
-        if let existing = settings.servers.first(where: { $0.host == local.host && $0.httpPort == local.httpPort }),
-           let tok = credentials.loadToken(forServerID: existing.id) {
-            showStartSheet = false
-            await connect(to: existing, token: tok)
-            return
-        }
+    /// Connects to a paired local adapter, or finds/starts `ziran-adapter-v5` when `autoStart` is true and pairs automatically.
+    @discardableResult
+    public func connectLocalAdapter(
+        codeOverride: String? = nil,
+        httpPort: Int = 7644,
+        quicPort: Int = 7645,
+        autoStart: Bool = true,
+        dataDir: URL? = nil
+    ) async throws -> Process? {
+        defer { localLaunchStatus = nil }
+        let local = ServerEndpoint(id: "local-default", name: "localhost", host: "localhost", httpPort: httpPort, quicPort: quicPort, useTLS: false, isLocal: true)
         let code = codeOverride ?? "ziran-pair"
+        var launchedProcess: Process?
+
+        var health = await PairingClient.probeHealth(endpoint: local)
+        if health == nil {
+            guard autoStart else {
+                throw NSError(
+                    domain: "ZiranLocalPairing",
+                    code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "No local adapter listening on \(local.displayAddress). Start ziran-adapter-v5 and try again."]
+                )
+            }
+            localLaunchStatus = "Starting local adapter…"
+            let hostName = Host.current().localizedName ?? "localhost"
+            launchedProcess = try await LocalAdapterLauncher.startAndWait(
+                httpPort: httpPort,
+                quicPort: quicPort,
+                pairCode: code,
+                serverName: hostName,
+                dataDir: dataDir,
+                onStatus: { [weak self] msg in
+                    Task { @MainActor [weak self] in
+                        self?.localLaunchStatus = msg
+                    }
+                }
+            )
+            health = await PairingClient.probeHealth(endpoint: local)
+        }
+        if let health, httpPort == 7644 {
+            localAdapterProbe = (local, health)
+        }
+
+        localLaunchStatus = "Pairing locally…"
+        if let existing = settings.servers.first(where: { ($0.host == local.host || $0.host == "127.0.0.1") && $0.httpPort == local.httpPort }),
+           let tok = credentials.loadToken(forServerID: existing.id) {
+            await connect(to: existing, token: tok)
+            if connectionStatus.isConnected {
+                showStartSheet = false
+                return launchedProcess
+            }
+        }
         try await pairAndConnect(endpoint: local, code: code)
+        if !connectionStatus.isConnected, let err = lastConnectionError {
+            throw PairingError.network(err)
+        }
+        return launchedProcess
     }
 
     /// Connects to `endpoint` with `token`, negotiates capabilities, and fetches the initial session page.
@@ -202,10 +258,13 @@ public final class AppState {
         }
     }
 
-    /// Reconnects to the currently active paired server using stored credentials.
+    /// Reconnects to the currently active paired server using stored credentials, or opens pairing if none exist.
     public func reconnectActiveServer() async {
         guard let ep = activeServer,
-              let token = credentials.loadToken(forServerID: ep.id) else { return }
+              let token = credentials.loadToken(forServerID: ep.id) else {
+            showStartSheet = true
+            return
+        }
         await connect(to: ep, token: token)
     }
 

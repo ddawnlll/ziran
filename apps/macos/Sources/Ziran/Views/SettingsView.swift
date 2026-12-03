@@ -307,9 +307,10 @@ public struct SettingsView: View {
                 }
                 Spacer()
                 if !appState.connectionStatus.isConnected {
-                    Button("Use local") {
+                    Button(appState.localLaunchStatus ?? "Use local") {
                         Task { try? await appState.connectLocalAdapter() }
                     }
+                    .disabled(appState.localLaunchStatus != nil)
                 }
                 Button("Pair server…") {
                     appState.showStartSheet = true

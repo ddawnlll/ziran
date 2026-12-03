@@ -219,16 +219,69 @@ final class LiveAdapterIntegrationTests: XCTestCase {
         await state.connect(to: ep, token: paired.token)
         await state.stopTurn(sessionID: "pu:demo-pu-1")
 
-        // Verify local pairing helper: honest error when no adapter is listening, and succeeds against live adapter.
+        // Verify local pairing helper: honest error when autoStart is disabled, and succeeds against live adapter.
         state.disconnect()
         do {
-            try await state.connectLocalAdapter(codeOverride: "test-pair-code", httpPort: httpPort + 99, quicPort: quicPort + 99)
+            try await state.connectLocalAdapter(codeOverride: "test-pair-code", httpPort: httpPort + 99, quicPort: quicPort + 99, autoStart: false)
             XCTFail("Expected missing local adapter error")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("No local adapter listening"))
         }
 
-        try await state.connectLocalAdapter(codeOverride: "test-pair-code", httpPort: httpPort, quicPort: quicPort)
+        try await state.connectLocalAdapter(codeOverride: "test-pair-code", httpPort: httpPort, quicPort: quicPort, autoStart: false)
+        XCTAssertTrue(state.connectionStatus.isConnected)
+    }
+
+    /// Verifies "Use local" automatically finds/starts ziran-adapter-v5 when nothing is listening, pairs, and self-heals a stale token.
+    @MainActor
+    func testConnectLocalAdapterAutoStartsAndHealsStaleToken() async throws {
+        let base = 28000 + Int.random(in: 100..<900)
+        let autoHTTP = base
+        let autoQUIC = base + 1
+        let probeEp = ServerEndpoint(id: "probe-auto", name: "localhost", host: "localhost", httpPort: autoHTTP, quicPort: autoQUIC, isLocal: true)
+        let preHealth = await PairingClient.probeHealth(endpoint: probeEp, timeout: 0.4)
+        XCTAssertNil(preHealth, "Expected no adapter listening on port \(autoHTTP) before auto-start")
+
+        let suiteName = "ziran.autostart.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = SettingsStore(defaults: defaults, keyPrefix: "auto.")
+        let creds = CredentialStore(fallbackDir: tempRoot.appendingPathComponent("creds-auto"))
+        let state = AppState(settings: settings, credentials: creds)
+
+        let autoDataDir = tempRoot.appendingPathComponent("auto-adapter-data", isDirectory: true)
+        let launched = try await state.connectLocalAdapter(
+            codeOverride: "auto-start-code",
+            httpPort: autoHTTP,
+            quicPort: autoQUIC,
+            autoStart: true,
+            dataDir: autoDataDir
+        )
+        defer {
+            state.disconnect()
+            launched?.terminate()
+            launched?.waitUntilExit()
+        }
+
+        XCTAssertNotNil(launched, "Expected connectLocalAdapter to spawn ziran-adapter-v5")
+        XCTAssertTrue(state.connectionStatus.isConnected)
+        let postHealth = await PairingClient.probeHealth(endpoint: probeEp, timeout: 1.0)
+        XCTAssertEqual(postHealth?.ok, true)
+
+        // Corrupt stored token and verify "Use local" re-pairs cleanly instead of getting stuck.
+        if let activeID = state.settings.activeServerID {
+            creds.saveToken("stale-invalid-token", forServerID: activeID)
+        }
+        state.disconnect()
+        let secondLaunch = try await state.connectLocalAdapter(
+            codeOverride: "auto-start-code",
+            httpPort: autoHTTP,
+            quicPort: autoQUIC,
+            autoStart: true,
+            dataDir: autoDataDir
+        )
+        XCTAssertNil(secondLaunch, "Expected already-running adapter to be reused without respawning")
         XCTAssertTrue(state.connectionStatus.isConnected)
     }
 

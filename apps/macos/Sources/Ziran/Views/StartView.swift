@@ -171,7 +171,7 @@ public struct StartView: View {
                 Text(detected ? "The Ziran adapter is running on this Mac" : "Local adapter on this Mac")
                     .font(ZiranFont.serif(16))
                     .foregroundStyle(ZiranColor.ink)
-                Text(detected ? "\(target.displayAddress) · jcode and pu" : "\(target.displayAddress) · pair with local ziran-adapter-v5")
+                Text(detected ? "\(target.displayAddress) · jcode and pu" : "\(target.displayAddress) · start and pair local ziran-adapter-v5")
                     .font(ZiranFont.mono(11))
                     .foregroundStyle(ZiranColor.ink3)
             }
@@ -179,7 +179,7 @@ public struct StartView: View {
             Button {
                 Task { await connectLocal() }
             } label: {
-                Text(isWorking ? "Pairing…" : (detected ? "Use local ↩" : "Use local"))
+                Text(appState.localLaunchStatus ?? (isWorking ? "Starting & pairing…" : (detected ? "Use local ↩" : "Use local")))
                     .font(ZiranFont.mono(12))
                     .foregroundStyle(ZiranColor.seal)
                     .padding(.horizontal, 12)

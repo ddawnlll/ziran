@@ -19,7 +19,7 @@ apps/macos/
     Scenes/                 # Public-domain paintings, pre-blurred washes, day/night paper grain
   Sources/Ziran/
     App/                    # Entry point, WindowGroup, MenuBarExtra, Commands, UNUserNotification
-    Wire/                   # Framing (+gzip), QUIC (0x01..0x04), WebSocket fallback, Envelope, Pairing
+    Wire/                   # Framing (+gzip), QUIC (0x01..0x04), WebSocket fallback, Envelope, Pairing, LocalAdapterLauncher
     State/                  # Single source of truth: sessions, threads, send queue, plan, swarm, settings
     Views/                  # One file per screen/surface (Main, Sidebar, Thread, Plan, Swarm, Start, Settings, MenuBar, Palette, Brush, Unavailable)
     Look/                   # Colour tokens, typography, motion curves, trigram seals, paper grain
@@ -34,7 +34,7 @@ apps/macos/
 cd apps/macos
 make          # swift build (debug)
 make test     # swift test (unit + live local adapter-v5 integration if go is available)
-make app      # builds release binary, assembles build/Ziran.app with fonts/scenes, ad-hoc signs
+make app      # builds release binary + bundled Contents/Helpers/ziran-adapter-v5, assembles build/Ziran.app with fonts/scenes, ad-hoc signs
 make run      # builds Ziran.app and launches it
 ```
 
