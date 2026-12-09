@@ -336,3 +336,25 @@ walk the whole filesystem.
 For the protocol, read [`API.md`](API.md). For source evidence and non-goals,
 read [`ADAPTER_CONTRACT.md`](ADAPTER_CONTRACT.md). For the exact verification
 state, read [`VERIFICATION.md`](VERIFICATION.md).
+
+### Adapter v5: JCode daemon unavailable when creating a thread
+
+V5 uses JCode's native Unix socket, not the harness API socket. Its resolution
+order follows the pinned JCode source: explicit `-jcode-socket`, `JCODE_SOCKET`,
+`JCODE_RUNTIME_DIR/jcode.sock`, `XDG_RUNTIME_DIR/jcode.sock`, macOS
+`TMPDIR/jcode.sock`, then the per-user temporary directory
+`jcode-<effective-uid>/jcode.sock`.
+
+An explicitly configured missing socket is an error, not permission to connect
+to a different daemon. This protects isolated staging homes and production
+sessions. Check the environment of the daemon and adapter (Finder launches
+may have different environment variables from a terminal).
+
+If the intended daemon is stopped, start `jcode serve` with its intended
+environment; do not restart an existing production daemon. Start the adapter
+with the same environment or an explicit `-jcode-socket /absolute/path/jcode.sock`.
+Check `/health`: `ok` means the adapter is reachable; `jcode_connected` must
+be true for JCode operations. A new request reconnects when the daemon
+returns; no adapter restart is required and the driver does not automatically
+replay an ambiguous session creation. A new thread without a selected directory
+defaults to the server user's home; explicitly supplied paths must be absolute.

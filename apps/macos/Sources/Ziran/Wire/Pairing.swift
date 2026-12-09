@@ -10,6 +10,7 @@ public struct HealthProbeResult: Codable, Equatable, Sendable {
     public let ok: Bool
     public let adapterVersion: String?
     public let protocolVersion: Int?
+    public let jcodeConnected: Bool?
     public let backends: [String]?
     public let capabilities: [String]?
 
@@ -17,6 +18,7 @@ public struct HealthProbeResult: Codable, Equatable, Sendable {
         case ok, backends, capabilities
         case adapterVersion = "adapter_version"
         case protocolVersion = "protocol_version"
+        case jcodeConnected = "jcode_connected"
     }
 }
 

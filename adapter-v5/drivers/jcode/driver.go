@@ -22,7 +22,7 @@ import (
 )
 
 type Config struct {
-	SocketPath  string // default: $JCODE_SOCKET or ~/.jcode/jcode.sock
+	SocketPath  string // optional explicit override; otherwise use JCode runtime
 	SessionsDir string // default: ~/.jcode/sessions
 	Binary      string // default: "jcode"
 }
@@ -42,44 +42,12 @@ type Driver struct {
 	cache map[string]cachedJCodeSession
 }
 
-func resolveSocketPath(explicit, jcodeHome string) string {
-	if explicit != "" {
-		return explicit
-	}
-	if envSock := os.Getenv("JCODE_SOCKET"); envSock != "" {
-		return envSock
-	}
-	var candidates []string
-	if os.Getenv("JCODE_HOME") != "" && jcodeHome != "" {
-		candidates = append(candidates, filepath.Join(jcodeHome, "jcode.sock"))
-	}
-	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
-		candidates = append(candidates, filepath.Join(xdg, "jcode.sock"))
-	}
-	if tmp := os.TempDir(); tmp != "" {
-		candidates = append(candidates, filepath.Join(tmp, "jcode.sock"))
-	}
-	if jcodeHome != "" {
-		candidates = append(candidates, filepath.Join(jcodeHome, "jcode.sock"))
-	}
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			return c
-		}
-	}
-	if len(candidates) > 0 {
-		return candidates[0]
-	}
-	return ""
-}
-
 func New(cfg Config) *Driver {
 	home, _ := os.UserHomeDir()
 	jcodeHome := os.Getenv("JCODE_HOME")
 	if jcodeHome == "" && home != "" {
 		jcodeHome = filepath.Join(home, ".jcode")
 	}
-	cfg.SocketPath = resolveSocketPath(cfg.SocketPath, jcodeHome)
 	if cfg.SessionsDir == "" && jcodeHome != "" {
 		cfg.SessionsDir = filepath.Join(jcodeHome, "sessions")
 	}
@@ -134,24 +102,11 @@ func (d *Driver) Info(ctx context.Context) (agentsdk.BackendInfo, error) {
 }
 
 func (d *Driver) dialSocket(ctx context.Context) (net.Conn, error) {
-	sockPath := d.cfg.SocketPath
-	if sockPath != "" {
-		if _, err := os.Stat(sockPath); err != nil {
-			home, _ := os.UserHomeDir()
-			jcodeHome := os.Getenv("JCODE_HOME")
-			if jcodeHome == "" && home != "" {
-				jcodeHome = filepath.Join(home, ".jcode")
-			}
-			if resolved := resolveSocketPath("", jcodeHome); resolved != "" {
-				sockPath = resolved
-			}
-		}
+	conn, err := dialJCodeSocket(ctx, d.cfg.SocketPath)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", agentsdk.ErrUnavailable, err)
 	}
-	if sockPath == "" {
-		return nil, fmt.Errorf("%w: jcode socket path not configured", agentsdk.ErrUnavailable)
-	}
-	dialer := net.Dialer{Timeout: 3 * time.Second}
-	return dialer.DialContext(ctx, "unix", sockPath)
+	return conn, nil
 }
 
 func writeNDJSON(conn net.Conn, v any) error {
@@ -576,6 +531,18 @@ func sliceHistory(msgs []agentsdk.Message, offset, limit int) agentsdk.HistoryPa
 }
 
 func (d *Driver) CreateSession(ctx context.Context, req agentsdk.CreateSessionRequest) (agentsdk.Session, error) {
+	workingDir := strings.TrimSpace(req.WorkingDir)
+	if workingDir == "" {
+		// A new session without a selected project starts in the server user's home.
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return agentsdk.Session{}, fmt.Errorf("choose a server working directory: %w", err)
+		}
+		workingDir = home
+	}
+	if !filepath.IsAbs(workingDir) {
+		return agentsdk.Session{}, fmt.Errorf("JCode working directory must be an absolute server path")
+	}
 	conn, err := d.dialSocket(ctx)
 	if err != nil {
 		return agentsdk.Session{}, err
@@ -586,7 +553,7 @@ func (d *Driver) CreateSession(ctx context.Context, req agentsdk.CreateSessionRe
 	if err := writeNDJSON(conn, map[string]any{
 		"type":                   "subscribe",
 		"id":                     id,
-		"working_dir":            req.WorkingDir,
+		"working_dir":            workingDir,
 		"continue_on_disconnect": true,
 	}); err != nil {
 		return agentsdk.Session{}, err
@@ -602,6 +569,9 @@ func (d *Driver) CreateSession(ctx context.Context, req agentsdk.CreateSessionRe
 		if json.Unmarshal(sc.Bytes(), &frame) != nil {
 			continue
 		}
+		if frame.Type == "error" {
+			return agentsdk.Session{}, fmt.Errorf("jcode create session: %s", frame.Message)
+		}
 		if frame.SessionID != "" {
 			title := req.Title
 			if title == "" {
@@ -612,14 +582,14 @@ func (d *Driver) CreateSession(ctx context.Context, req agentsdk.CreateSessionRe
 				BackendID:   d.ID(),
 				Title:       title,
 				Status:      "idle",
-				WorkingDir:  req.WorkingDir,
+				WorkingDir:  workingDir,
 				UpdatedAtMs: time.Now().UnixMilli(),
 				AgentLabel:  "jcode",
 			}, nil
 		}
-		if frame.Type == "error" {
-			return agentsdk.Session{}, fmt.Errorf("jcode create session: %s", frame.Message)
-		}
+	}
+	if err := sc.Err(); err != nil {
+		return agentsdk.Session{}, fmt.Errorf("jcode session creation unconfirmed: %w", err)
 	}
 	return agentsdk.Session{}, fmt.Errorf("%w: jcode closed before session_id", agentsdk.ErrUnavailable)
 }
