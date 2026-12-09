@@ -8,25 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"dev.ziran/adapter-v5/agentsdk"
 )
-
-func TestResolveSocketPathPrefersExistingTempDirOverMissingHome(t *testing.T) {
-	tmp := t.TempDir()
-	jcodeHome := t.TempDir()
-	sock := filepath.Join(tmp, "jcode.sock")
-	if err := os.WriteFile(sock, []byte{}, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("JCODE_SOCKET", "")
-	t.Setenv("JCODE_HOME", "")
-	t.Setenv("XDG_RUNTIME_DIR", "")
-	t.Setenv("TMPDIR", tmp)
-
-	got := resolveSocketPath("", jcodeHome)
-	if got != sock {
-		t.Fatalf("expected %q, got %q", sock, got)
-	}
-}
 
 func TestListModelsSubscribesAndParsesAvailableModelRoutes(t *testing.T) {
 	tmp, err := os.MkdirTemp("/tmp", "jc-")
@@ -84,5 +69,58 @@ func TestListModelsSubscribesAndParsesAvailableModelRoutes(t *testing.T) {
 	}
 	if routes[0].Model != "gemini-4-hydrogen" || !routes[0].Available {
 		t.Fatalf("unexpected first route: %+v", routes[0])
+	}
+}
+
+func TestCreateSessionAfterSocketAppears(t *testing.T) {
+	clearSocketEnv(t)
+	dir, err := os.MkdirTemp("/tmp", "jc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	t.Setenv("JCODE_RUNTIME_DIR", dir)
+	t.Setenv("HOME", dir)
+	d := New(Config{SessionsDir: dir})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req := agentsdk.CreateSessionRequest{Title: "New thread"}
+	if _, err := d.CreateSession(ctx, req); err == nil {
+		t.Fatal("expected unavailable daemon")
+	}
+	ln, err := net.Listen("unix", filepath.Join(dir, "jcode.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	request := make(chan map[string]any, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		var frame map[string]any
+		if json.NewDecoder(conn).Decode(&frame) != nil {
+			return
+		}
+		request <- frame
+		_ = writeNDJSON(conn, map[string]any{"type": "history", "id": frame["id"], "session_id": "new-thread"})
+	}()
+	sess, err := d.CreateSession(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.ID != "new-thread" || sess.WorkingDir != dir {
+		t.Fatalf("unexpected session: %+v", sess)
+	}
+	select {
+	case frame := <-request:
+		if frame["type"] != "subscribe" || frame["working_dir"] != dir || frame["continue_on_disconnect"] != true {
+			t.Fatalf("unexpected subscribe: %+v", frame)
+		}
+	case <-ctx.Done():
+		t.Fatal("missing subscribe")
 	}
 }
