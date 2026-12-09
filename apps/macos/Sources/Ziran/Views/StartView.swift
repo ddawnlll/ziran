@@ -164,6 +164,7 @@ public struct StartView: View {
         let target = endpoint ?? ServerEndpoint(id: "local-default", name: "localhost", host: "localhost", httpPort: 7644, quicPort: 7645, useTLS: false, isLocal: true)
         let detectedBackends = appState.localAdapterProbe?.health.backends?.filter { !$0.isEmpty } ?? []
         let backendSummary = detectedBackends.isEmpty ? "ziran-adapter-v5" : detectedBackends.joined(separator: " & ")
+        let jcodeUnavailable = detectedBackends.contains("jcode") && appState.localAdapterProbe?.health.jcodeConnected == false
         return HStack(spacing: 12) {
             Circle()
                 .fill(detected ? ZiranColor.green : ZiranColor.seal.opacity(0.55))
@@ -175,6 +176,11 @@ public struct StartView: View {
                 Text(detected ? "\(target.displayAddress) · \(backendSummary)" : "\(target.displayAddress) · start and pair local ziran-adapter-v5")
                     .font(ZiranFont.metadata)
                     .foregroundStyle(ZiranColor.ink3)
+                if jcodeUnavailable {
+                    Text("JCode is not connected. Start its daemon or check the socket configuration.")
+                        .font(ZiranFont.metadata)
+                        .foregroundStyle(ZiranColor.seal)
+                }
             }
             Spacer()
             Button {
